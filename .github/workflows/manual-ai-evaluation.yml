@@ -63,7 +63,7 @@ jobs:
       - name: Wait for gateway and obtain temporary inference key
         run: node scripts/get-gateway-key.mjs
 
-      - name: Compare up to three available models
+      - name: Evaluate up to five models with fallbacks
         run: node scripts/evaluate.mjs
 
       - name: Upload evaluation report
