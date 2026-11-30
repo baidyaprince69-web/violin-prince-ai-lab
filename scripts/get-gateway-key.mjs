@@ -64,6 +64,9 @@ if (typeof keyResponse.apiKey !== "string" || !keyResponse.apiKey.startsWith("fr
   throw new Error("FreeLLMAPI did not return a valid unified inference key.");
 }
 
+console.log(`::add-mask::${login.token}`);
+console.log(`::add-mask::${keyResponse.apiKey}`);
+
 // The API key is passed only to later steps in this same ephemeral job.
 // Never print it to the workflow log or add it to a committed file.
 fs.appendFileSync(githubEnv, `FREELLMAPI_API_KEY=${keyResponse.apiKey}\n`, { mode: 0o600 });
