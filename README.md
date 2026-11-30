@@ -11,7 +11,7 @@ A manually triggered GitHub Actions workflow:
 1. Starts a temporary FreeLLMAPI Docker container on a GitHub-hosted Ubuntu runner.
 2. Configures optional provider credentials from GitHub Secrets and three keyless gateway entries (Kilo, OVH and AI Horde).
 3. Discovers models currently marked ready by the router.
-4. Sends the same violin-video writing and scene-planning task to up to three models.
+4. Sends the same violin-video writing and scene-planning task to up to five models, with fallback candidates when earlier models fail.
 5. Scores the returned JSON for basic structure, narration length, scene count, and timing.
 6. Uploads a Markdown and JSON comparison report as a workflow artifact.
 7. Stops and removes the temporary gateway container.
