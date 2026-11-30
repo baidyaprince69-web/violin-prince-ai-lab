@@ -2,48 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const allowedProviders = new Set([
-  "google",
-  "groq",
-  "cerebras",
-  "mistral",
-  "nvidia",
-  "openrouter",
-]);
-
-const secretJson = process.env.FREE_LLM_PROVIDER_KEYS_JSON?.trim() ?? "";
-let suppliedKeys = {};
-
-if (secretJson) {
-  try {
-    suppliedKeys = JSON.parse(secretJson);
-  } catch {
-    throw new Error("FREE_LLM_PROVIDER_KEYS_JSON must contain a valid JSON object.");
-  }
-}
-
-if (suppliedKeys === null || typeof suppliedKeys !== "object" || Array.isArray(suppliedKeys)) {
-  throw new Error("FREE_LLM_PROVIDER_KEYS_JSON must be a JSON object.");
-}
-
-const keys = [
-  // These providers are registered by FreeLLMAPI as keyless. They provide a
-  // baseline without requiring the user to create provider accounts first.
-  // Their queues, model rosters and anonymous limits still apply.
+// Strict zero-personal-billing mode: only providers registered by FreeLLMAPI
+// for anonymous/keyless free access are configured. User API keys are never read.
+const keylessProviders = [
   { platform: "kilo", label: "ai-lab-kilo-anonymous" },
   { platform: "ovh", label: "ai-lab-ovh-anonymous" },
   { platform: "aihorde", label: "ai-lab-aihorde-anonymous" },
 ];
-
-for (const [platform, rawKey] of Object.entries(suppliedKeys)) {
-  if (!allowedProviders.has(platform)) {
-    throw new Error(`Unsupported provider ID in FREE_LLM_PROVIDER_KEYS_JSON: ${platform}`);
-  }
-  if (typeof rawKey !== "string" || rawKey.trim().length === 0) {
-    throw new Error(`Provider key for ${platform} must be a non-empty string.`);
-  }
-  keys.push({ platform, key: rawKey.trim(), label: "ai-lab-secret" });
-}
+const allowedPlatforms = keylessProviders.map(provider => provider.platform);
 
 const runnerTemp = process.env.RUNNER_TEMP;
 if (!runnerTemp) {
@@ -56,7 +22,7 @@ const encryptionKey = crypto.randomBytes(32).toString("hex");
 
 const config = {
   admin: { email: adminEmail, password: adminPassword },
-  keys,
+  keys: keylessProviders,
   routing: { strategy: "balanced" },
 };
 
@@ -70,10 +36,15 @@ fs.writeFileSync(runtimePath, JSON.stringify({
   adminEmail,
   adminPassword,
   encryptionKey,
+  costPolicy: {
+    mode: "keyless-only",
+    personalProviderKeysIncluded: false,
+    allowedPlatforms,
+  },
 }), { mode: 0o600 });
 
 console.log(`::add-mask::${adminPassword}`);
 console.log(`::add-mask::${encryptionKey}`);
 
-console.log(`Prepared temporary config with ${keys.length - 3} provider key(s) plus three keyless gateway entries.`);
-console.log("Provider credentials are not printed; the config remains on this hosted runner.");
+console.log("Zero-cost safeguard active: only three anonymous keyless providers are configured.");
+console.log("Personal Google/Groq/provider API keys are not read or included in the temporary gateway.");
