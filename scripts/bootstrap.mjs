@@ -27,9 +27,12 @@ if (suppliedKeys === null || typeof suppliedKeys !== "object" || Array.isArray(s
 }
 
 const keys = [
-  // Kilo is listed by FreeLLMAPI as a keyless gateway. Upstream availability
-  // and rate limits still apply.
+  // These providers are registered by FreeLLMAPI as keyless. They provide a
+  // baseline without requiring the user to create provider accounts first.
+  // Their queues, model rosters and anonymous limits still apply.
   { platform: "kilo", label: "ai-lab-kilo-anonymous" },
+  { platform: "ovh", label: "ai-lab-ovh-anonymous" },
+  { platform: "aihorde", label: "ai-lab-aihorde-anonymous" },
 ];
 
 for (const [platform, rawKey] of Object.entries(suppliedKeys)) {
@@ -63,6 +66,9 @@ const configPath = path.join(runnerTemp, "freellmapi-config.json");
 // config must be readable by that user. RUNNER_TEMP is private to this job.
 fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o644 });
 
+console.log(`::add-mask::${adminPassword}`);
+console.log(`::add-mask::${encryptionKey}`);
+
 const envLines = [
   `FRELLMAPI_ADMIN_EMAIL=${adminEmail}`,
   `FRELLMAPI_ADMIN_PASSWORD=${adminPassword}`,
@@ -70,5 +76,5 @@ const envLines = [
 ];
 fs.appendFileSync(githubEnv, envLines.join("\n") + "\n", { mode: 0o600 });
 
-console.log(`Prepared temporary config with ${keys.length - 1} provider key(s) plus the Kilo keyless entry.`);
+console.log(`Prepared temporary config with ${keys.length - 3} provider key(s) plus three keyless gateway entries.`);
 console.log("Provider credentials are not printed; the config remains on this hosted runner.");
