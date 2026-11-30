@@ -46,8 +46,7 @@ for (const [platform, rawKey] of Object.entries(suppliedKeys)) {
 }
 
 const runnerTemp = process.env.RUNNER_TEMP;
-const githubEnv = process.env.GITHUB_ENV;
-if (!runnerTemp || !githubEnv) {
+if (!runnerTemp) {
   throw new Error("This script must run inside GitHub Actions.");
 }
 
