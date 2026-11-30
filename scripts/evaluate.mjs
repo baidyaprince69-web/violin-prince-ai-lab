@@ -141,7 +141,8 @@ while (Date.now() <= discoveryDeadline) {
     model.id.length > 0 &&
     model.available === true &&
     model.execution_status === "ready" &&
-    model.owned_by !== "freellmapi" &&
+    // Do not filter by owned_by: FreeLLMAPI's Unify mode legitimately labels
+    // real model rows as "freellmapi". Router aliases are excluded by ID shape.
     !["auto", "fusion"].includes(model.id) &&
     !model.id.startsWith("auto:") &&
     !model.id.startsWith("claude-")
