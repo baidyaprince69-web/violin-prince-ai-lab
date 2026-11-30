@@ -41,8 +41,6 @@ jobs:
           node --check scripts/evaluate.mjs
 
       - name: Create ephemeral gateway configuration
-        env:
-          FREE_LLM_PROVIDER_KEYS_JSON: ${{ secrets.FREE_LLM_PROVIDER_KEYS_JSON }}
         run: node scripts/bootstrap.mjs
 
       - name: Pull and start FreeLLMAPI on the hosted runner
