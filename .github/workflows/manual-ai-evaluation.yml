@@ -22,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      FREE_LLM_PROVIDER_KEYS_JSON: ${{ secrets.FREE_LLM_PROVIDER_KEYS_JSON }}
       EVALUATION_TOPIC: ${{ inputs.topic }}
       FREELLMAPI_BASE_URL: http://127.0.0.1:3001
 
@@ -42,6 +41,8 @@ jobs:
           node --check scripts/evaluate.mjs
 
       - name: Create ephemeral gateway configuration
+        env:
+          FREE_LLM_PROVIDER_KEYS_JSON: ${{ secrets.FREE_LLM_PROVIDER_KEYS_JSON }}
         run: node scripts/bootstrap.mjs
 
       - name: Pull and start FreeLLMAPI on the hosted runner
@@ -49,6 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
           docker run -d \
             --name freellmapi-ai-lab \
             --publish 127.0.0.1:3001:3001 \
@@ -81,3 +83,5 @@ jobs:
         run: |
           docker rm -f freellmapi-ai-lab >/dev/null 2>&1 || true
           rm -f "${RUNNER_TEMP}/freellmapi-config.json"
+          rm -f "${RUNNER_TEMP}/freellmapi-runtime.json"
+          rm -f "${RUNNER_TEMP}/freellmapi-api-key.txt"
