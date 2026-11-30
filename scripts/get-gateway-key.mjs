@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const baseUrl = process.env.FRELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
+const baseUrl = process.env.FREELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
 const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
 
