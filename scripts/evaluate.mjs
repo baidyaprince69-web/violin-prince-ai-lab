@@ -256,7 +256,9 @@ for (const [index, item] of results.entries()) {
     lines.push("", "### Narration", "", item.structuredOutput.narration ?? "(missing)", "");
     lines.push("### Scene plan", "", "```json", JSON.stringify(item.structuredOutput.scenes ?? [], null, 2), "```", "");
     lines.push("### Facts to verify", "");
-    const claims = item.structuredOutput.facts_to_verify ?? [];
+    const claims = Array.isArray(item.structuredOutput.facts_to_verify)
+      ? item.structuredOutput.facts_to_verify
+      : [];
     if (claims.length) {
       for (const claim of claims) lines.push(`- ${String(claim)}`);
     } else {
