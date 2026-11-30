@@ -36,7 +36,7 @@ Create a secret named `FREE_LLM_PROVIDER_KEYS_JSON`. Its value is a JSON object 
 
 Supported provider IDs in this starter: `google`, `groq`, `cerebras`, `mistral`, `nvidia`, and `openrouter`. Use only keys you obtained from the providers and are permitted to use.
 
-The workflow also attempts to configure the keyless `kilo` provider. Its availability, model roster and limits are controlled by Kilo and may change. For a useful multi-provider comparison, add at least two provider keys that have usable free model access in your own accounts.
+The workflow also configures FreeLLMAPI's registered keyless gateways `kilo`, `ovh` and `aihorde` as a baseline. Their availability, model rosters, queues and anonymous limits are controlled by those providers and may change. For a useful multi-provider comparison, add at least two provider keys that have usable free model access in your own accounts.
 
 **Never commit provider keys.** The workflow writes its short-lived config only to the temporary hosted runner. That file is not uploaded as an artifact.
 
