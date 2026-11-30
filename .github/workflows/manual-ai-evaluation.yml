@@ -35,6 +35,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Validate lab scripts
+        run: |
+          node --check scripts/bootstrap.mjs
+          node --check scripts/get-gateway-key.mjs
+          node --check scripts/evaluate.mjs
+
       - name: Create ephemeral gateway configuration
         run: node scripts/bootstrap.mjs
 
