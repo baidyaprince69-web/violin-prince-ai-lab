@@ -2,12 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 const baseUrl = process.env.FRELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
-const apiKey = process.env.FRELLMAPI_API_KEY;
 const topic = process.env.EVALUATION_TOPIC?.trim()
   || "Why does a violin and piano sound different when playing the same note?";
 const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
 
-if (!apiKey) throw new Error("Missing temporary FreeLLMAPI inference key.");
+const apiKeyPath = path.join(runnerTemp, "freellmapi-api-key.txt");
+if (!fs.existsSync(apiKeyPath)) throw new Error("Missing temporary FreeLLMAPI inference key file.");
+const apiKey = fs.readFileSync(apiKeyPath, "utf8").trim();
+if (!apiKey) throw new Error("Temporary FreeLLMAPI inference key file is empty.");
 
 const outputMarkdown = path.join(runnerTemp, "evaluation.md");
 const outputJson = path.join(runnerTemp, "evaluation.json");
