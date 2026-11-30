@@ -14,6 +14,22 @@ if (!apiKey) throw new Error("Temporary FreeLLMAPI inference key file is empty."
 const outputMarkdown = path.join(runnerTemp, "evaluation.md");
 const outputJson = path.join(runnerTemp, "evaluation.json");
 
+const allowedKeylessPlatforms = new Set(["kilo", "ovh", "aihorde"]);
+const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
+if (!fs.existsSync(runtimePath)) {
+  throw new Error("Missing runtime cost-policy file; refusing to run inference.");
+}
+const runtime = JSON.parse(fs.readFileSync(runtimePath, "utf8"));
+const costPolicy = runtime.costPolicy;
+if (
+  costPolicy?.mode !== "keyless-only" ||
+  costPolicy.personalProviderKeysIncluded !== false ||
+  !Array.isArray(costPolicy.allowedPlatforms) ||
+  [...costPolicy.allowedPlatforms].sort().join(",") !== [...allowedKeylessPlatforms].sort().join(",")
+) {
+  throw new Error("Zero-cost safeguard is not active; refusing to send model requests.");
+}
+
 // Keep the comparison bounded while allowing two fallback candidates after the first three.
 const MAX_MODEL_ATTEMPTS = 5;
 const staleModelIds = new Set(["compound"]);
@@ -240,8 +256,12 @@ for (const [attemptIndex, model] of selected.entries()) {
 
     const message = response.data?.choices?.[0]?.message;
     const text = extractText(message);
-    result.rawText = text;
     result.routedVia = response.headers.get("x-routed-via") ?? response.data?.model ?? "not reported";
+    result.routedPlatform = String(result.routedVia).split("/")[0].trim().toLowerCase();
+    if (!allowedKeylessPlatforms.has(result.routedPlatform)) {
+      throw new Error(`Cost guard rejected an unverified upstream route: ${result.routedVia}`);
+    }
+    result.rawText = text;
     result.usage = response.data?.usage ?? null;
 
     try {
@@ -268,6 +288,12 @@ const report = {
   readyModelCount: candidates.length,
   catalogDiagnostics,
   results,
+  costPolicy: {
+    mode: "keyless-only",
+    allowedPlatforms: [...allowedKeylessPlatforms],
+    personalProviderKeysIncluded: false,
+    note: "Only anonymous keyless upstreams are configured; responses from unapproved or unreported routes are rejected.",
+  },
   note: "Heuristic format score only. It does not verify factual accuracy, artistic quality, animation, or production readiness.",
 };
 
@@ -283,7 +309,10 @@ const lines = [
   `- **Catalog entries:** ${catalogDiagnostics.totalEntries} (${catalogDiagnostics.modelEntries} model rows)`,
   `- **Discovery attempts:** ${catalogDiagnostics.discoveryAttempts}`,
   `- **Execution statuses:** ${JSON.stringify(catalogDiagnostics.executionStatusCounts)}`,
+  `- **Cost mode:** ${report.costPolicy.mode} (${report.costPolicy.allowedPlatforms.join(", ")})`,
+  `- **Personal provider API keys included:** ${report.costPolicy.personalProviderKeysIncluded ? "yes" : "no"}`,
   "",
+  "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
   "> Scores are structural heuristics, not a measure of factual correctness or final creative quality. Review all claims and outputs before any production use.",
   "",
   "| Model | Owner | Status | Format score / 100 | Words | Scenes | Duration | Tokens |",
