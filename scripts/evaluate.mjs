@@ -14,6 +14,10 @@ if (!apiKey) throw new Error("Temporary FreeLLMAPI inference key file is empty."
 const outputMarkdown = path.join(runnerTemp, "evaluation.md");
 const outputJson = path.join(runnerTemp, "evaluation.json");
 
+// Keep the comparison bounded while allowing two fallback candidates after the first three.
+const MAX_MODEL_ATTEMPTS = 5;
+const staleModelIds = new Set(["compound"]);
+
 async function apiRequest(route, options = {}) {
   const response = await fetch(`${baseUrl}${route}`, {
     ...options,
@@ -141,6 +145,8 @@ while (Date.now() <= discoveryDeadline) {
     model.id.length > 0 &&
     model.available === true &&
     model.execution_status === "ready" &&
+    // This catalog entry was returned as ready but the chat endpoint rejected it with 404.
+    !staleModelIds.has(model.id) &&
     // Do not filter by owned_by: FreeLLMAPI's Unify mode legitimately labels
     // real model rows as "freellmapi". Router aliases are excluded by ID shape.
     !["auto", "fusion"].includes(model.id) &&
@@ -154,8 +160,8 @@ while (Date.now() <= discoveryDeadline) {
   }
   candidates = [...unique.values()];
 
-  // Prefer distinct provider owners, then fill remaining places with other
-  // ready model IDs if fewer than three owner labels are present.
+  // Prefer distinct provider owners, then fill the remaining slots with other
+  // ready model IDs. The extra slots are fallbacks if an earlier route fails.
   selected = [];
   const seenOwners = new Set();
 
@@ -165,13 +171,13 @@ while (Date.now() <= discoveryDeadline) {
       selected.push(model);
       seenOwners.add(owner);
     }
-    if (selected.length === 3) break;
+    if (selected.length === MAX_MODEL_ATTEMPTS) break;
   }
 
-  if (selected.length < 3) {
+  if (selected.length < MAX_MODEL_ATTEMPTS) {
     for (const model of candidates) {
       if (!selected.some(item => item.id === model.id)) selected.push(model);
-      if (selected.length === 3) break;
+      if (selected.length === MAX_MODEL_ATTEMPTS) break;
     }
   }
 
@@ -205,11 +211,12 @@ const catalogDiagnostics = {
   waitedAtMostSeconds: 180,
 };
 
-console.log(`Found ${candidates.length} ready model(s); evaluating ${selected.length}.`);
+console.log(`Found ${candidates.length} ready model(s); evaluating up to ${selected.length} model(s), including fallbacks.`);
 
 const results = [];
 
-for (const model of selected) {
+for (const [attemptIndex, model] of selected.entries()) {
+  console.log(`Attempt ${attemptIndex + 1}/${selected.length}: ${model.id}`);
   const result = {
     modelId: model.id,
     modelName: model.name ?? model.id,
@@ -227,7 +234,7 @@ for (const model of selected) {
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
-        max_tokens: 1000,
+        max_tokens: 2400,
       }),
     });
 
@@ -251,7 +258,7 @@ for (const model of selected) {
   }
 
   results.push(result);
-  console.log(`${result.status}: ${result.modelId} (score ${result.validation?.score ?? "n/a"})`);
+  console.log(`Attempt ${attemptIndex + 1}/${selected.length} ${result.status}: ${result.modelId} (score ${result.validation?.score ?? "n/a"})`);
 }
 
 const report = {
