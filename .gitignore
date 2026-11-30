@@ -1,0 +1,8 @@
+.env
+.env.*
+*.secret.json
+freellmapi-config.json
+reports/
+evaluation.md
+evaluation.json
+node_modules/
