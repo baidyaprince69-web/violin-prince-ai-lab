@@ -1,12 +1,18 @@
 import fs from "node:fs";
+import path from "node:path";
 
 const baseUrl = process.env.FRELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
-const email = process.env.FRELLMAPI_ADMIN_EMAIL;
-const password = process.env.FRELLMAPI_ADMIN_PASSWORD;
-const githubEnv = process.env.GITHUB_ENV;
+const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
+const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
+if (!fs.existsSync(runtimePath)) {
+  throw new Error("Missing temporary FreeLLMAPI runtime credentials.");
+}
+const runtime = JSON.parse(fs.readFileSync(runtimePath, "utf8"));
+const email = runtime.adminEmail;
+const password = runtime.adminPassword;
 
-if (!email || !password || !githubEnv) {
-  throw new Error("Missing temporary FreeLLMAPI dashboard credentials or GITHUB_ENV.");
+if (!email || !password) {
+  throw new Error("Temporary FreeLLMAPI dashboard credentials are incomplete.");
 }
 
 async function requestJson(url, options = {}) {
