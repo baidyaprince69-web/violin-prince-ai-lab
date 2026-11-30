@@ -17,6 +17,31 @@ if (!email || !password) {
   throw new Error("Temporary FreeLLMAPI dashboard credentials are incomplete.");
 }
 
+const allowedPlatforms = ["kilo", "ovh", "aihorde"];
+const costPolicy = runtime.costPolicy;
+if (
+  costPolicy?.mode !== "keyless-only" ||
+  costPolicy.personalProviderKeysIncluded !== false ||
+  !Array.isArray(costPolicy.allowedPlatforms) ||
+  [...costPolicy.allowedPlatforms].sort().join(",") !== [...allowedPlatforms].sort().join(",")
+) {
+  throw new Error("Zero-cost safeguard missing or invalid; refusing to start the gateway.");
+}
+
+const configPath = path.join(runnerTemp, "freellmapi-config.json");
+if (!fs.existsSync(configPath)) {
+  throw new Error("Missing temporary FreeLLMAPI config for zero-cost verification.");
+}
+const gatewayConfig = JSON.parse(fs.readFileSync(configPath, "utf8"));
+const configuredKeys = Array.isArray(gatewayConfig.keys) ? gatewayConfig.keys : [];
+const configuredPlatforms = configuredKeys.map(entry => entry?.platform).sort();
+if (
+  configuredPlatforms.join(",") !== [...allowedPlatforms].sort().join(",") ||
+  configuredKeys.some(entry => Object.prototype.hasOwnProperty.call(entry, "key"))
+) {
+  throw new Error("Gateway config contains an unapproved or keyed provider; refusing to continue.");
+}
+
 async function requestJson(url, options = {}) {
   const response = await fetch(url, {
     ...options,
