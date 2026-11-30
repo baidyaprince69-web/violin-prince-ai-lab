@@ -1,46 +1,43 @@
 # Violin Prince AI Lab
 
-An isolated, cloud-run evaluation space for testing FreeLLMAPI models on real Violin Prince creative tasks.
+An isolated, manually triggered evaluation space for testing FreeLLMAPI models on Violin Prince creative tasks.
 
 **This repository is separate from `violin-prince-website`.** It does not modify the production Autopilot, character rig, compositor, approval gates, or YouTube publishing workflows.
+
+## Zero-cost safeguard
+
+This lab is configured in **keyless-only mode** to avoid sending requests through your personal Google, Groq, or other paid API credentials.
+
+The workflow configures only these anonymous providers:
+
+- `kilo` — anonymous free routes; rate limits apply.
+- `ovh` — anonymous access; rate limits apply.
+- `aihorde` — anonymous community queue; response times and availability vary.
+
+The lab does not read or pass `FREE_LLM_PROVIDER_KEYS_JSON` into FreeLLMAPI. If you previously added that repository secret for Google/Groq, it is now unused; you may delete it from **Settings → Secrets and variables → Actions**.
+
+The evaluator also checks the route reported by FreeLLMAPI and rejects a response unless it is attributed to one of the three approved keyless providers. If no approved free route is available, the run should fail rather than fall back to a personal API key.
+
+**Privacy note:** FreeLLMAPI's provider documentation states that Kilo's anonymous prompts and outputs may be logged for training. Use only non-sensitive, public-topic prompts in this lab. OVH's anonymous tier and AI Horde's anonymous queue also have provider-controlled rate and availability limits.
+
+This safeguard prevents this workflow from using your personal Google/Groq API keys. Provider terms, anonymous-tier availability, and limits can change; no workflow can promise that third-party services will remain available forever. Do not add a payment method or upgrade a provider account for this experiment.
 
 ## What it does
 
 A manually triggered GitHub Actions workflow:
 
 1. Starts a temporary FreeLLMAPI Docker container on a GitHub-hosted Ubuntu runner.
-2. Configures optional provider credentials from GitHub Secrets and three keyless gateway entries (Kilo, OVH and AI Horde).
+2. Configures only the three anonymous keyless providers listed above.
 3. Discovers models currently marked ready by the router.
-4. Sends the same violin-video writing and scene-planning task to up to five models, with fallback candidates when earlier models fail.
-5. Scores the returned JSON for basic structure, narration length, scene count, and timing.
-6. Uploads a Markdown and JSON comparison report as a workflow artifact.
-7. Stops and removes the temporary gateway container.
+4. Sends the same 20–24-second violin-video writing and scene-planning task to up to five models, with fallback candidates when earlier models fail.
+5. Rejects results whose reported route is not one of the approved keyless providers.
+6. Scores returned JSON for basic structure, narration length, scene count, and timing.
+7. Uploads a Markdown and JSON comparison report as a workflow artifact.
+8. Stops and removes the temporary gateway container.
 
 Your personal computer does not need to be on. The gateway exists only during the workflow run; it is not a permanent cloud service.
 
-## First-time setup
-
-### 1. Add provider keys (recommended)
-
-Open **Settings → Secrets and variables → Actions → New repository secret**.
-
-Create a secret named `FREE_LLM_PROVIDER_KEYS_JSON`. Its value is a JSON object mapping FreeLLMAPI provider IDs to API keys, for example:
-
-```json
-{
-  "google": "YOUR_GOOGLE_AI_STUDIO_KEY",
-  "groq": "YOUR_GROQ_KEY",
-  "cerebras": "YOUR_CEREBRAS_KEY"
-}
-```
-
-Supported provider IDs in this starter: `google`, `groq`, `cerebras`, `mistral`, `nvidia`, and `openrouter`. Use only keys you obtained from the providers and are permitted to use.
-
-The workflow also configures FreeLLMAPI's registered keyless gateways `kilo`, `ovh` and `aihorde` as a baseline. Their availability, model rosters, queues and anonymous limits are controlled by those providers and may change. For a useful multi-provider comparison, add at least two provider keys that have usable free model access in your own accounts.
-
-**Never commit provider keys.** The workflow writes its short-lived config only to the temporary hosted runner. That file is not uploaded as an artifact.
-
-### 2. Run the experiment
+## Run the experiment
 
 1. Open the **Actions** tab.
 2. Select **Manual FreeLLMAPI model evaluation**.
@@ -50,12 +47,12 @@ The workflow also configures FreeLLMAPI's registered keyless gateways `kilo`, `o
 
 The workflow is manual only. It does not run on every push and does not publish anything.
 
-### 3. Read the report
+## Read the report
 
 When the workflow finishes, download the **violin-prince-ai-evaluation** artifact from the run page. It contains:
 
 - `evaluation.md` — readable model comparison.
-- `evaluation.json` — machine-readable results.
+- `evaluation.json` — machine-readable results, including the active cost policy and route checks.
 
 The score is a structural heuristic, not proof that musical/scientific claims are correct or that output is production-approved. Verify factual claims separately.
 
@@ -72,12 +69,11 @@ It does **not** assess visual quality, animate a character, render a video, appr
 
 ## Important limitations
 
-- FreeLLMAPI aggregates upstream free tiers; it does not guarantee a personal token allowance. Provider quotas, availability, latency and terms apply.
-- The advertised aggregate token figure is not guaranteed capacity for this repository.
-- The temporary router database and its usage history disappear when the workflow ends. Upstream providers still enforce their own quotas.
-- Model catalogs and IDs can change. The workflow selects models marked ready at run time.
-- FreeLLMAPI describes itself as experimental, not production infrastructure. Keep this lab experimental too.
+- Anonymous provider availability, queues, model rosters, and rate limits are controlled by the upstream providers and may change.
+- FreeLLMAPI's local model catalog can lag its live catalog; some model IDs may be missing or stale.
+- The temporary router database and its usage history disappear when the workflow ends.
 - GitHub-hosted runners are independent of your PC. Rendering full cinematic videos is deliberately outside this lab.
+- The keyless-only safeguard is designed to prevent this workflow from using your personal API credentials; it does not guarantee that third-party free services will always be available.
 
 ## Repository boundaries
 
@@ -88,5 +84,6 @@ Any future integration must be separately reviewed and retain every existing pro
 ## Project links
 
 - [FreeLLMAPI source](https://github.com/tashfeenahmed/freellmapi)
+- [FreeLLMAPI supported platforms](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/providers/01-supported-platforms.md)
 - [FreeLLMAPI install guide](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/install/01-install.md)
 - [FreeLLMAPI API reference](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/api/01-rest-api.md)
