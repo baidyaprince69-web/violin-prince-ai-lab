@@ -65,15 +65,15 @@ const configPath = path.join(runnerTemp, "freellmapi-config.json");
 // config must be readable by that user. RUNNER_TEMP is private to this job.
 fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o644 });
 
+const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
+fs.writeFileSync(runtimePath, JSON.stringify({
+  adminEmail,
+  adminPassword,
+  encryptionKey,
+}), { mode: 0o600 });
+
 console.log(`::add-mask::${adminPassword}`);
 console.log(`::add-mask::${encryptionKey}`);
-
-const envLines = [
-  `FRELLMAPI_ADMIN_EMAIL=${adminEmail}`,
-  `FRELLMAPI_ADMIN_PASSWORD=${adminPassword}`,
-  `FRELLMAPI_ENCRYPTION_KEY=${encryptionKey}`,
-];
-fs.appendFileSync(githubEnv, envLines.join("\n") + "\n", { mode: 0o600 });
 
 console.log(`Prepared temporary config with ${keys.length - 3} provider key(s) plus three keyless gateway entries.`);
 console.log("Provider credentials are not printed; the config remains on this hosted runner.");
