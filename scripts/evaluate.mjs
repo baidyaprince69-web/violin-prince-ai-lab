@@ -121,51 +121,88 @@ const userPrompt = `Create a Violin Prince Short about this topic: ${topic}
 
 The goal is an original, engaging educational video with a strong first-three-second hook. Explain one focused idea clearly. Give scene directions that show observable motion and visual progression, not just a list of static images. Keep the narration natural to speak aloud.`;
 
-const catalogResponse = await apiRequest("/v1/models?execution_status=ready");
-const catalog = Array.isArray(catalogResponse.data?.data) ? catalogResponse.data.data : [];
+// FreeLLMAPI starts accepting HTTP requests before its delayed initial
+// catalog sync runs. Do not treat an early empty model list as a real failure:
+// wait for the catalog to populate and expose at least one routable model.
+const discoveryDeadline = Date.now() + 180_000;
+let discoveryAttempt = 0;
+let catalog = [];
+let candidates = [];
+let selected = [];
 
-let candidates = catalog.filter(model =>
-  model &&
-  typeof model.id === "string" &&
-  model.id.length > 0 &&
-  model.available === true &&
-  model.execution_status === "ready" &&
-  model.owned_by !== "freellmapi" &&
-  !["auto", "fusion"].includes(model.id) &&
-  !model.id.startsWith("auto:") &&
-  !model.id.startsWith("claude-")
-);
+while (Date.now() <= discoveryDeadline) {
+  discoveryAttempt += 1;
+  const catalogResponse = await apiRequest("/v1/models");
+  catalog = Array.isArray(catalogResponse.data?.data) ? catalogResponse.data.data : [];
 
-const unique = new Map();
-for (const model of candidates) {
-  if (!unique.has(model.id)) unique.set(model.id, model);
-}
-candidates = [...unique.values()];
+  const readyRows = catalog.filter(model =>
+    model &&
+    typeof model.id === "string" &&
+    model.id.length > 0 &&
+    model.available === true &&
+    model.execution_status === "ready" &&
+    model.owned_by !== "freellmapi" &&
+    !["auto", "fusion"].includes(model.id) &&
+    !model.id.startsWith("auto:") &&
+    !model.id.startsWith("claude-")
+  );
 
-// Prefer distinct provider owners, then fill remaining places with other
-// ready model IDs if fewer than three owner labels are present.
-const selected = [];
-const seenOwners = new Set();
-
-for (const model of candidates) {
-  const owner = String(model.owned_by ?? "unknown");
-  if (!seenOwners.has(owner)) {
-    selected.push(model);
-    seenOwners.add(owner);
+  const unique = new Map();
+  for (const model of readyRows) {
+    if (!unique.has(model.id)) unique.set(model.id, model);
   }
-  if (selected.length === 3) break;
-}
+  candidates = [...unique.values()];
 
-if (selected.length < 3) {
+  // Prefer distinct provider owners, then fill remaining places with other
+  // ready model IDs if fewer than three owner labels are present.
+  selected = [];
+  const seenOwners = new Set();
+
   for (const model of candidates) {
-    if (!selected.some(item => item.id === model.id)) selected.push(model);
+    const owner = String(model.owned_by ?? "unknown");
+    if (!seenOwners.has(owner)) {
+      selected.push(model);
+      seenOwners.add(owner);
+    }
     if (selected.length === 3) break;
   }
+
+  if (selected.length < 3) {
+    for (const model of candidates) {
+      if (!selected.some(item => item.id === model.id)) selected.push(model);
+      if (selected.length === 3) break;
+    }
+  }
+
+  if (selected.length > 0) break;
+
+  const statusCounts = catalog.reduce((counts, model) => {
+    const status = String(model?.execution_status ?? "router-or-unclassified");
+    counts[status] = (counts[status] ?? 0) + 1;
+    return counts;
+  }, {});
+  console.log(
+    `Model catalog not ready yet (attempt ${discoveryAttempt}): ` +
+    `${catalog.length} total entries; statuses ${JSON.stringify(statusCounts)}.`
+  );
+
+  const remaining = discoveryDeadline - Date.now();
+  if (remaining <= 0) break;
+  await new Promise(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
 }
 
-if (selected.length === 0) {
-  throw new Error("No models were marked ready. Add provider keys in FREE_LLM_PROVIDER_KEYS_JSON and check the FreeLLMAPI model catalog.");
-}
+const statusCounts = catalog.reduce((counts, model) => {
+  const status = String(model?.execution_status ?? "router-or-unclassified");
+  counts[status] = (counts[status] ?? 0) + 1;
+  return counts;
+}, {});
+const catalogDiagnostics = {
+  totalEntries: catalog.length,
+  modelEntries: catalog.filter(model => typeof model?.execution_status === "string").length,
+  executionStatusCounts: statusCounts,
+  discoveryAttempts: discoveryAttempt,
+  waitedAtMostSeconds: 180,
+};
 
 console.log(`Found ${candidates.length} ready model(s); evaluating ${selected.length}.`);
 
@@ -221,6 +258,7 @@ const report = {
   topic,
   requestedModels: selected.map(model => model.id),
   readyModelCount: candidates.length,
+  catalogDiagnostics,
   results,
   note: "Heuristic format score only. It does not verify factual accuracy, artistic quality, animation, or production readiness.",
 };
@@ -280,6 +318,12 @@ lines.push(
 );
 
 fs.writeFileSync(outputMarkdown, lines.join("\n"), "utf8");
+
+if (selected.length === 0) {
+  throw new Error(
+    "No provider models became ready within 180 seconds. The diagnostic report was written; inspect catalogDiagnostics and verify the upstream catalog/provider availability."
+  );
+}
 
 if (results.every(item => item.status !== "success")) {
   throw new Error("All model calls failed or returned invalid JSON. The report was still written for diagnosis.");
