@@ -9,7 +9,7 @@ An isolated, cloud-run evaluation space for testing FreeLLMAPI models on real Vi
 A manually triggered GitHub Actions workflow:
 
 1. Starts a temporary FreeLLMAPI Docker container on a GitHub-hosted Ubuntu runner.
-2. Configures provider credentials from GitHub Secrets (and attempts Kilo's keyless gateway).
+2. Configures optional provider credentials from GitHub Secrets and three keyless gateway entries (Kilo, OVH and AI Horde).
 3. Discovers models currently marked ready by the router.
 4. Sends the same violin-video writing and scene-planning task to up to three models.
 5. Scores the returned JSON for basic structure, narration length, scene count, and timing.
