@@ -1,0 +1,77 @@
+name: Manual FreeLLMAPI model evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Violin topic to use for model comparison"
+        required: false
+        type: string
+        default: "Why does a violin and piano sound different when playing the same note?"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-llm-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    name: Start temporary gateway and compare models
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FREE_LLM_PROVIDER_KEYS_JSON: ${{ secrets.FREE_LLM_PROVIDER_KEYS_JSON }}
+      EVALUATION_TOPIC: ${{ inputs.topic }}
+      FREELLMAPI_BASE_URL: http://127.0.0.1:3001
+
+    steps:
+      - name: Check out lab
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Create ephemeral gateway configuration
+        run: node scripts/bootstrap.mjs
+
+      - name: Pull and start FreeLLMAPI on the hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          docker run -d \
+            --name freellmapi-ai-lab \
+            --publish 127.0.0.1:3001:3001 \
+            --env PORT=3001 \
+            --env ENCRYPTION_KEY="${FREELLMAPI_ENCRYPTION_KEY}" \
+            --env FREEAPI_CONFIG_PATH=/run/secrets/freellmapi-config.json \
+            --mount "type=bind,src=${RUNNER_TEMP}/freellmapi-config.json,dst=/run/secrets/freellmapi-config.json,readonly" \
+            ghcr.io/tashfeenahmed/freellmapi:latest
+
+      - name: Wait for gateway and obtain temporary inference key
+        run: node scripts/get-gateway-key.mjs
+
+      - name: Compare up to three available models
+        run: node scripts/evaluate.mjs
+
+      - name: Upload evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: violin-prince-ai-evaluation
+          path: |
+            ${{ runner.temp }}/evaluation.md
+            ${{ runner.temp }}/evaluation.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop temporary gateway and remove secret config
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f freellmapi-ai-lab >/dev/null 2>&1 || true
+          rm -f "${RUNNER_TEMP}/freellmapi-config.json"
