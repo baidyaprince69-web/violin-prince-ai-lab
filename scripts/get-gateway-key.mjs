@@ -4,9 +4,11 @@ import path from "node:path";
 const baseUrl = process.env.FRELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
 const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
+
 if (!fs.existsSync(runtimePath)) {
   throw new Error("Missing temporary FreeLLMAPI runtime credentials.");
 }
+
 const runtime = JSON.parse(fs.readFileSync(runtimePath, "utf8"));
 const email = runtime.adminEmail;
 const password = runtime.adminPassword;
@@ -73,7 +75,7 @@ if (typeof keyResponse.apiKey !== "string" || !keyResponse.apiKey.startsWith("fr
 console.log(`::add-mask::${login.token}`);
 console.log(`::add-mask::${keyResponse.apiKey}`);
 
-// The API key is passed only to later steps in this same ephemeral job.
-// Never print it to the workflow log or add it to a committed file.
-fs.appendFileSync(githubEnv, `FREELLMAPI_API_KEY=${keyResponse.apiKey}\n`, { mode: 0o600 });
-console.log("Temporary gateway is ready; its inference key is available to this job.");
+// Keep the inference key in a private, ephemeral runner file only.
+const apiKeyPath = path.join(runnerTemp, "freellmapi-api-key.txt");
+fs.writeFileSync(apiKeyPath, keyResponse.apiKey, { mode: 0o600 });
+console.log("Temporary gateway is ready; its inference key is available to the evaluator.");
