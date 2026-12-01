@@ -232,6 +232,14 @@ async function runBootstrapScenario() {
       supported_parameters: ["max_tokens"]
     },
     {
+      id: "vendor/free-with-missing-price",
+      name: "Incomplete Free Listing",
+      isFree: true,
+      pricing: { prompt: null, completion: "0" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens"]
+    },
+    {
       id: "vendor/image-only-free",
       name: "Image Only",
       isFree: true,
