@@ -63,10 +63,12 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
   const requestedModels = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
+      // FreeLLMAPI's unified model list exposes canonical IDs, not necessarily
+      // the underlying provider-specific IDs in the bootstrap allowlist.
       const models = MOCK_KILO_MODEL_IDS.map((id, index) => ({
-        id,
-        name: id === "kilo-auto/free" ? "Kilo Auto Free" : "Mock Free Model " + (index + 1),
-        owned_by: "kilo",
+        id: "canonical-free-model-" + (index + 1),
+        name: "Unified Mock Free Model " + (index + 1),
+        owned_by: "freellmapi",
         available: true,
         execution_status: "ready"
       }));
@@ -315,7 +317,7 @@ test("bootstrap imports only live, zero-priced Kilo text models and keeps every 
   assert.deepEqual(result.runtime.costPolicy.allowedPlatforms, ["kilo", "ovh", "aihorde"]);
 });
 
-test("small-task pipeline rotates across free models and falls back after a model failure", async () => {
+test("pipeline uses declared IDs when unified listing exposes canonical IDs, and falls back after failure", async () => {
   const result = await runScenario({ failFirstNarrationAttempt: true });
 
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
@@ -324,6 +326,9 @@ test("small-task pipeline rotates across free models and falls back after a mode
   assert.equal(result.report.costPolicy.personalProviderKeysIncluded, false);
   assert.equal(result.report.stageResults.length, 5);
   assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
+  assert.equal(result.report.candidateModelCount, MOCK_KILO_MODEL_IDS.length);
+  assert.deepEqual(result.report.catalogDiagnostics.exactListedDeclaredModelIds, []);
+  assert.deepEqual(result.report.catalogDiagnostics.unlistedDeclaredModelIds, MOCK_KILO_MODEL_IDS);
 
   const narrationStage = result.report.stageResults.find(stage => stage.stageId === "narration");
   assert.equal(narrationStage.attempts.length, 2);
