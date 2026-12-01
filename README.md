@@ -28,8 +28,8 @@ A manually triggered GitHub Actions workflow:
 
 1. Starts a temporary FreeLLMAPI Docker container on a GitHub-hosted Ubuntu runner.
 2. Configures only the three anonymous keyless providers listed above.
-3. Configures the anonymous providers and declares the documented Kilo Auto Free alias `kilo-auto/free` as a user-owned model row. This avoids relying on stale individual Kilo IDs in the free monthly catalog snapshot.
-4. Runs five small specialist tasks (topic brief, narration, two scene batches, and review) through that keyless Kilo Auto Free route, with one retry per stage.
+3. Fetches Kilo's public live model catalogue without authentication, selects up to four text models marked free with exactly zero input/output prices, adds the `kilo-auto/free` route, and declares those IDs as user-owned rows. This avoids relying on stale individual IDs in FreeLLMAPI's monthly snapshot.
+4. Runs five small specialist tasks (topic brief, narration, two scene batches, and review), rotating the starting model across the current free-model pool and trying a different free model if a stage fails.
 5. Rejects results whose reported route is not one of the approved keyless providers.
 6. Scores returned JSON for basic structure, narration length, scene count, and timing.
 7. Uploads a Markdown and JSON comparison report as a workflow artifact.
@@ -40,7 +40,7 @@ Your personal computer does not need to be on. The gateway exists only during th
 ## Automated local pipeline tests
 
 Before contacting any provider, the workflow runs local tests. These tests make no external AI requests and verify:
-- the temporary config contains only the three approved keyless providers and declares `kilo-auto/free` without a provider key;
+- the temporary config contains only the three approved keyless providers and imports only live Kilo catalogue rows marked free with zero input/output prices, including `kilo-auto/free`, without provider keys;
 - all five small tasks can be assembled into a four-scene, 20-second output;
 - a failed Kilo Auto Free request can be retried;
 - partial stage outputs remain in the report when a later stage fails;
@@ -75,9 +75,9 @@ The evaluator uses a five-stage small-task pipeline. It does not ask every model
 4. **Closing scenes:** a specialist continues the visual action with scenes 3–4, five seconds each.
 5. **Quality review:** a final model checks continuity, timing, and claims that still need source verification.
 
-Each task uses a small output-token budget (420, 430, 650, 650, and 380 tokens respectively). For this zero-personal-key baseline, every stage requests the explicit `kilo-auto/free` model. Kilo chooses a currently available anonymous upstream model behind that alias, avoiding the stale individual Kilo model IDs found in the free monthly snapshot. Each stage can retry once after a short backoff. The workflow assembles the four scenes locally and checks that the final plan is 20 seconds long and includes observable motion directions.
+Each task uses a small output-token budget (420, 430, 650, 650, and 380 tokens respectively). At bootstrap, the lab reads Kilo's unauthenticated live catalogue and imports up to four text models whose catalogue flag is `isFree=true` and whose input and output prices are both exactly zero. It also declares `kilo-auto/free` as a dynamic route. The five specialist tasks rotate their starting model across that pool, so the work is not pinned to one stale model ID. If a model fails, the stage gets one attempt on a different declared free model. The workflow assembles the four scenes locally and checks that the final plan is 20 seconds long and includes observable motion directions.
 
-**Routing limitation:** this is a keyless Kilo Auto Free baseline, not cross-provider model diversity. OVH and AI Horde remain configured as keyless providers, but this evaluator does not claim to have successfully used them. Broader multi-provider routing should only be re-enabled after the lab verifies a current, ready free model from those providers.
+**Routing limitation:** requests still pass through Kilo's keyless gateway. The lab rotates across distinct free model IDs listed by Kilo, including the Auto Free alias; the underlying model vendors may vary, but this is not direct API-key integration with OVH or AI Horde. Those two keyless platforms remain configured but are not selected by this evaluator.
 
 The quality reviewer does not browse the web or independently verify facts. All factual claims listed in the report still require external checking.
 
@@ -86,7 +86,7 @@ It does **not** generate images, animate a character, render a video, approve pr
 ## Important limitations
 
 - Anonymous provider availability, queues, model rosters, and rate limits are controlled by the upstream providers and may change.
-- FreeLLMAPI's free install uses a monthly catalog snapshot; the live catalog can contain newer model aliases than the free snapshot. The lab's user-declared `kilo-auto/free` row is a targeted workaround for the stale Kilo IDs observed during testing.
+- FreeLLMAPI's free install uses a monthly catalog snapshot. The lab now imports the current Kilo free-model IDs from Kilo's public live catalogue at each run, and refuses to add entries unless the catalogue marks them free and both token prices are zero.
 - The temporary router database and its usage history disappear when the workflow ends.
 - GitHub-hosted runners are independent of your PC. Rendering full cinematic videos is deliberately outside this lab.
 - The keyless-only safeguard is designed to prevent this workflow from using your personal API credentials; it does not guarantee that third-party free services will always be available.
