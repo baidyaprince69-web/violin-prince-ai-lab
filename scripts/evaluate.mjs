@@ -343,7 +343,7 @@ async function runStage(stage, stageIndex) {
 
     const attempt = {
       modelId: requestModelId,
-      modelName: FreeLLMAPI Auto Router,
+      modelName: "FreeLLMAPI Auto Router",
       status: "failed",
       attemptNumber: attemptIndex + 1,
     };
@@ -395,7 +395,7 @@ async function runStage(stage, stageIndex) {
         label: stage.label,
         status: "success",
         modelId: requestModelId,
-        modelName: FreeLLMAPI Auto Router,
+        modelName: "FreeLLMAPI Auto Router",
         routedVia,
         routedPlatform,
         usage: attempt.usage,
