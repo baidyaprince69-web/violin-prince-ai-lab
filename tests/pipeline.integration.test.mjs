@@ -65,6 +65,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
+  const requestedPrompts = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
       // FreeLLMAPI's unified model list exposes canonical IDs, not necessarily
@@ -89,6 +90,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
       const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
       const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
       const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
+      requestedPrompts.push({ stageNumber, prompt: userPrompt });
       const attemptKey = "stage-" + stageNumber;
       const attemptNumber = (stageAttempts.get(attemptKey) ?? 0) + 1;
       stageAttempts.set(attemptKey, attemptNumber);
@@ -175,6 +177,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
     baseUrl: "http://127.0.0.1:" + address.port,
     requestedModels,
     requestedTokenBudgets,
+    requestedPrompts,
     close: () => new Promise(resolve => server.close(resolve))
   };
 }
@@ -229,7 +232,8 @@ async function runScenario(options) {
       stdout,
       stderr,
       requestedModels: gateway.requestedModels,
-      requestedTokenBudgets: gateway.requestedTokenBudgets
+      requestedTokenBudgets: gateway.requestedTokenBudgets,
+      requestedPrompts: gateway.requestedPrompts
     };
   } finally {
     await gateway.close();
@@ -438,6 +442,21 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(result.report.assembledOutput.production_approval, false);
   assert.equal(result.report.finalValidation.qualityReviewComplete, true);
   assert.ok(result.report.assembledOutput.quality_review.narration_visual_alignment);
+
+  const reviewPrompt = result.requestedPrompts.find(item => item.stageNumber === 5)?.prompt;
+  assert.ok(reviewPrompt, "the mock gateway should receive the fifth-stage review prompt");
+  const payloadStart = reviewPrompt.indexOf("{");
+  const payloadEnd = reviewPrompt.indexOf("\n\n", payloadStart);
+  assert.ok(payloadStart >= 0 && payloadEnd > payloadStart, "review prompt should contain a compact JSON payload");
+  const reviewPayload = JSON.parse(reviewPrompt.slice(payloadStart, payloadEnd));
+  assert.equal(reviewPayload.scenes.length, 4);
+  assert.ok(reviewPayload.scenes.every(scene =>
+    scene.visual.length <= 220 &&
+    scene.motion.length <= 180 &&
+    scene.camera.length <= 120 &&
+    scene.lighting.length <= 120 &&
+    scene.transition.length <= 120
+  ));
 });
 
 test("partial stage outputs remain when every live-model and Auto fallback fails", async () => {
