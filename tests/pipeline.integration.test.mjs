@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const evaluatorPath = path.join(repoRoot, "scripts", "evaluate.mjs");
+
+function responseForStage(stageNumber) {
+  if (stageNumber === 1) {
+    return {
+      key_idea: "A violin bow can keep supplying energy to a vibrating string.",
+      candidate_claims: [
+        "The bow continuously transfers energy to the violin string.",
+        "A piano hammer strikes a string and then the vibration decays."
+      ],
+      analogy: "A continuous push compared with one initial tap.",
+      facts_to_verify: ["Verify the physical explanation of bow-driven string vibration."]
+    };
+  }
+  if (stageNumber === 2) {
+    return {
+      title: "Why a violin keeps singing",
+      hook: "Why can a violin hold a note for so long?",
+      narration: "A violin can keep singing because the bow keeps the string moving. A piano hammer strikes once, then the string's vibration fades. Same note, different energy input, and a very different sound.",
+      facts_to_verify: ["Verify the comparison of bow and hammer excitation."]
+    };
+  }
+  if (stageNumber === 3 || stageNumber === 4) {
+    const firstScene = stageNumber === 3 ? 1 : 3;
+    return {
+      scenes: [0, 1].map(offset => ({
+        scene_number: firstScene + offset,
+        duration_seconds: 5,
+        visual: "A single instrument string in a dark studio, shown clearly.",
+        motion: "The string visibly vibrates while a moving energy pulse enters the frame.",
+        camera: "Slow controlled macro push-in.",
+        lighting: "Narrow warm rim light with a soft cool fill.",
+        transition: "The vibration trail carries into the next shot."
+      }))
+    };
+  }
+  return {
+    issues: [],
+    continuity_notes: ["The four shots keep the same visual language and causal explanation."],
+    facts_to_verify: ["Confirm all scientific claims against reliable sources."],
+    suggested_fixes: []
+  };
+}
+
+async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false } = {}) {
+  const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") {
+      const models = Array.from({ length: 5 }, (_, index) => ({
+        id: "mock-model-" + (index + 1),
+        name: "Mock Model " + (index + 1),
+        owned_by: "mock-owner-" + (index + 1),
+        available: true,
+        execution_status: "ready"
+      }));
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: models }));
+      return;
+    }
+
+    if (request.method === "POST" && request.url === "/v1/chat/completions") {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const body = JSON.parse(raw);
+      const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
+      const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
+      const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
+      const modelNumber = Number(String(body.model).split("-").at(-1));
+
+      const shouldFail =
+        (failFirstNarrationAttempt && stageNumber === 2 && modelNumber === 2) ||
+        (failBothClosingSceneAttempts && stageNumber === 4 && (modelNumber === 4 || modelNumber === 5));
+
+      if (shouldFail) {
+        response.writeHead(503, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "mock temporary provider failure" } }));
+        return;
+      }
+
+      const output = responseForStage(stageNumber);
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "x-routed-via": "kilo/" + body.model
+      });
+      response.end(JSON.stringify({
+        model: body.model,
+        choices: [{ message: { content: JSON.stringify(output) } }],
+        usage: { prompt_tokens: 80, completion_tokens: 100, total_tokens: 180 }
+      }));
+      return;
+    }
+
+    response.writeHead(404, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "not found" } }));
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  return {
+    baseUrl: "http://127.0.0.1:" + address.port,
+    close: () => new Promise(resolve => server.close(resolve))
+  };
+}
+
+async function runScenario(options) {
+  const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "vp-pipeline-test-"));
+  const gateway = await startMockGateway(options);
+  try {
+    await writeFile(path.join(temporaryDirectory, "freellmapi-api-key.txt"), "local-test-inference-key", { mode: 0o600 });
+    await writeFile(path.join(temporaryDirectory, "freellmapi-runtime.json"), JSON.stringify({
+      costPolicy: {
+        mode: "keyless-only",
+        personalProviderKeysIncluded: false,
+        allowedPlatforms: ["kilo", "ovh", "aihorde"]
+      }
+    }), { mode: 0o600 });
+
+    const child = spawn(process.execPath, [evaluatorPath], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        FREELLMAPI_BASE_URL: gateway.baseUrl,
+        RUNNER_TEMP: temporaryDirectory,
+        EVALUATION_TOPIC: "Why does a violin string keep vibrating?"
+      },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+
+    const exitCode = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+
+    let report = null;
+    try {
+      report = JSON.parse(await readFile(path.join(temporaryDirectory, "evaluation.json"), "utf8"));
+    } catch (error) {
+      throw new Error("Evaluator did not write evaluation.json. stdout:\n" + stdout + "\nstderr:\n" + stderr + "\n" + error.message);
+    }
+
+    return { exitCode, report, stdout, stderr };
+  } finally {
+    await gateway.close();
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
+test("small-task pipeline assembles a complete video plan and uses fallback after a provider failure", async () => {
+  const result = await runScenario({ failFirstNarrationAttempt: true });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(result.report.pipelineMode, "five-stage-small-task");
+  assert.equal(result.report.costPolicy.mode, "keyless-only");
+  assert.equal(result.report.costPolicy.personalProviderKeysIncluded, false);
+  assert.equal(result.report.stageResults.length, 5);
+  assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
+
+  const narrationStage = result.report.stageResults.find(stage => stage.stageId === "narration");
+  assert.equal(narrationStage.attempts.length, 2);
+  assert.equal(narrationStage.attempts[0].status, "failed");
+  assert.equal(narrationStage.attempts[1].status, "success");
+
+  assert.equal(result.report.assembledOutput.scenes.length, 4);
+  assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
+  assert.equal(result.report.finalValidation.motionFieldsComplete, true);
+  assert.equal(result.report.assembledOutput.production_approval, false);
+});
+
+test("partial stage outputs remain in the report when a later stage and its fallback both fail", async () => {
+  const result = await runScenario({ failBothClosingSceneAttempts: true });
+
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.report.assembledOutput, null);
+  assert.equal(result.report.stageResults.find(stage => stage.stageId === "research_brief").status, "success");
+  assert.equal(result.report.stageResults.find(stage => stage.stageId === "narration").status, "success");
+  assert.equal(result.report.stageResults.find(stage => stage.stageId === "scenes_1_2").status, "success");
+
+  const failedStage = result.report.stageResults.find(stage => stage.stageId === "scenes_3_4");
+  assert.equal(failedStage.status, "failed");
+  assert.equal(failedStage.attempts.length, 2);
+  assert.equal(result.report.stageResults.find(stage => stage.stageId === "quality_review").status, "skipped");
+});
