@@ -58,7 +58,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
@@ -97,7 +97,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
 
       const shouldFail =
         (failFirstNarrationAttempt && stageNumber === 2 && attemptNumber === 1) ||
-        (failBothClosingSceneAttempts && stageNumber === 4 && attemptNumber <= 3);
+        (failAllClosingSceneAttempts && stageNumber === 4 && attemptNumber <= 3);
 
       if (shouldFail) {
         response.writeHead(503, { "content-type": "application/json" });
@@ -417,8 +417,8 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(result.report.assembledOutput.production_approval, false);
 });
 
-test("partial stage outputs remain in the report when a later stage and its fallback both fail", async () => {
-  const result = await runScenario({ failBothClosingSceneAttempts: true });
+test("partial stage outputs remain when every live-model and Auto fallback fails", async () => {
+  const result = await runScenario({ failAllClosingSceneAttempts: true });
 
   assert.equal(result.exitCode, 1);
   assert.equal(result.report.assembledOutput, null);
@@ -440,7 +440,7 @@ test("partial stage outputs remain in the report when a later stage and its fall
 
 
 
-test("topic brief rejects schema-placeholder text and retries through Auto", async () => {
+test("topic brief rejects schema-placeholder text across live models and Auto fallback", async () => {
   const result = await runScenario({ returnPlaceholderForTopicBrief: true });
 
   assert.equal(result.exitCode, 1);
@@ -459,7 +459,7 @@ test("topic brief rejects schema-placeholder text and retries through Auto", asy
   assert.equal(result.report.assembledOutput, null);
 });
 
-test("topic brief retries truncated output once with a larger token budget through Auto", async () => {
+test("topic brief retries truncated output with a larger budget on the next live model", async () => {
   const result = await runScenario({ truncateFirstTopicBrief: true });
 
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
