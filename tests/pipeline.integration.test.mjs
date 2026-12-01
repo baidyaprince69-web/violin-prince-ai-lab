@@ -51,14 +51,17 @@ function responseForStage(stageNumber) {
     };
   }
   return {
+    narration_visual_alignment: "The narration's bow-versus-hammer explanation is represented by the energy-input comparison in the scenes.",
+    continuity_summary: "The same string subject, energy-pulse motif, and warm-rim studio lighting connect the four scenes.",
+    timing_summary: "Four five-second scenes total twenty seconds, matching the intended short-form structure.",
     issues: [],
     continuity_notes: ["The four shots keep the same visual language and causal explanation."],
-    facts_to_verify: ["Confirm all scientific claims against reliable sources."],
+    facts_to_verify: ["Confirm the bow-driven and hammer-driven vibration comparison against reliable sources."],
     suggested_fixes: []
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
@@ -129,14 +132,24 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
         return;
       }
 
-      const output = returnPlaceholderForTopicBrief && stageNumber === 1
+      const output = returnInvalidQualityReview && stageNumber === 5
         ? {
-            key_idea: "one sentence",
-            candidate_claims: ["short claim 1", "short claim 2"],
-            analogy: "one visual analogy",
-            facts_to_verify: ["claim needing source verification"]
+            narration_visual_alignment: "",
+            continuity_summary: "",
+            timing_summary: "",
+            issues: [],
+            continuity_notes: [],
+            facts_to_verify: [],
+            suggested_fixes: []
           }
-        : responseForStage(stageNumber);
+        : returnPlaceholderForTopicBrief && stageNumber === 1
+          ? {
+              key_idea: "one sentence",
+              candidate_claims: ["short claim 1", "short claim 2"],
+              analogy: "one visual analogy",
+              facts_to_verify: ["claim needing source verification"]
+            }
+          : responseForStage(stageNumber);
       response.writeHead(200, {
         "content-type": "application/json",
         "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/mock-model" : "kilo/mock-model"
@@ -423,6 +436,8 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
   assert.equal(result.report.finalValidation.motionFieldsComplete, true);
   assert.equal(result.report.assembledOutput.production_approval, false);
+  assert.equal(result.report.finalValidation.qualityReviewComplete, true);
+  assert.ok(result.report.assembledOutput.quality_review.narration_visual_alignment);
 });
 
 test("partial stage outputs remain when every live-model and Auto fallback fails", async () => {
@@ -517,6 +532,21 @@ test("a 404 advances to the next live model, then a truncated response retries t
     [900, 900, 1800]
   );
   assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
+});
+
+test("a malformed or empty quality review prevents pipeline success and withholds the assembled plan", async () => {
+  const result = await runScenario({ returnInvalidQualityReview: true });
+
+  assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+  for (const stageId of ["research_brief", "narration", "scenes_1_2", "scenes_3_4"]) {
+    assert.equal(result.report.stageResults.find(stage => stage.stageId === stageId).status, "success");
+  }
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "failed");
+  assert.equal(review.attempts.length, 3);
+  assert.ok(review.attempts.every(attempt => /too short|concrete continuity note|unresolved fact/i.test(attempt.error)));
+  assert.equal(result.report.assembledOutput, null);
+  assert.equal(result.report.finalValidation, null);
 });
 
 test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
