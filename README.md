@@ -41,7 +41,7 @@ Your personal computer does not need to be on. The gateway exists only during th
 
 Before contacting any provider, the workflow runs local tests. These tests make no external AI requests and verify:
 - the temporary config contains only the three approved keyless providers and imports only live Kilo catalogue rows marked free with zero input/output prices, including `kilo-auto/free`, without provider keys;
-- all five small tasks can be assembled into a four-scene, 20-second output only when the mandatory continuity/fact review also passes;
+- all five small tasks can be assembled into a four-scene, 20-second output only when the mandatory continuity/fact review also passes; the reviewer schema is allowlisted, and extra fields (including production-approval claims) are rejected;
 - every specialist cycles through the live zero-priced Kilo text-model candidates, retries the same model once with an expanded token budget only when output is truncated, and uses Auto only as the final fallback;
 - partial stage outputs remain in the report when a later stage fails; an invalid or unavailable quality review also forces a non-zero workflow result and withholds the assembled plan;
 - a valid response attributed to an unapproved provider route is rejected by the keyless-only guard.
