@@ -66,6 +66,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
   const requestedModels = [];
   const requestedTokenBudgets = [];
   const requestedReasoningEfforts = [];
+  const requestedReasoningSettings = [];
   const requestedPrompts = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
@@ -89,6 +90,11 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
       const body = JSON.parse(raw);
       requestedModels.push(body.model);
       requestedReasoningEfforts.push(body.reasoning_effort ?? null);
+      requestedReasoningSettings.push({
+        modelId: body.model,
+        reasoning: body.reasoning ?? null,
+        reasoningEffort: body.reasoning_effort ?? null
+      });
       const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
       const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
       const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
@@ -207,6 +213,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
     requestedModels,
     requestedTokenBudgets,
     requestedReasoningEfforts,
+    requestedReasoningSettings,
     requestedPrompts,
     close: () => new Promise(resolve => server.close(resolve))
   };
@@ -222,7 +229,9 @@ async function runScenario(options) {
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
         allowedPlatforms: ["kilo", "ovh", "aihorde"],
-        allowedKiloModels: MOCK_KILO_MODEL_IDS
+        allowedKiloModels: MOCK_KILO_MODEL_IDS,
+        reasoningDisabledModelIds: ["vendor/model-alpha:free"],
+        reasoningLowEffortModelIds: ["vendor/model-beta:free"]
       }
     }), { mode: 0o600 });
 
@@ -289,6 +298,18 @@ async function runBootstrapScenario() {
       context_length: 32768
     },
     {
+      id: "vendor/model-instant:free",
+      name: "Instant Free Model",
+      created: 10,
+      preferredIndex: 99,
+      isFree: true,
+      pricing: { prompt: "0", completion: "0" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens", "reasoning"],
+      opencode: { variants: { instant: { reasoning: { enabled: false, effort: "none" } } } },
+      context_length: 32768
+    },
+    {
       id: "vendor/model-beta:free",
       name: "Beta Free",
       created: 30,
@@ -296,7 +317,8 @@ async function runBootstrapScenario() {
       isFree: true,
       pricing: { prompt: "0", completion: "0" },
       architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-      supported_parameters: ["max_tokens", "tools"],
+      supported_parameters: ["max_tokens", "tools", "reasoning_effort"],
+      opencode: { variants: { low: { reasoning: { enabled: true, effort: "low" } } } },
       context_length: 65536
     },
     {
@@ -394,15 +416,23 @@ test("bootstrap imports only live, zero-priced Kilo text models and keeps every 
   assert.deepEqual(
     result.config.models.map(item => ({ platform: item.platform, modelId: item.modelId })),
     [
+      { platform: "kilo", modelId: "vendor/model-instant:free" },
       { platform: "kilo", modelId: "vendor/model-alpha:free" },
       { platform: "kilo", modelId: "vendor/model-beta:free" },
       { platform: "kilo", modelId: "kilo-auto/free" }
     ]
   );
   assert.deepEqual(result.runtime.costPolicy.allowedKiloModels, [
+    "vendor/model-instant:free",
     "vendor/model-alpha:free",
     "vendor/model-beta:free",
     "kilo-auto/free"
+  ]);
+  assert.deepEqual(result.runtime.costPolicy.reasoningDisabledModelIds, [
+    "vendor/model-instant:free"
+  ]);
+  assert.deepEqual(result.runtime.costPolicy.reasoningLowEffortModelIds, [
+    "vendor/model-beta:free"
   ]);
   assert.equal(result.observedAuthorization, undefined);
   assert.equal(result.runtime.costPolicy.mode, "keyless-only");
@@ -617,8 +647,18 @@ test("all specialist calls request low reasoning effort to reserve completion bu
   const result = await runScenario({});
 
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
-  assert.equal(result.requestedReasoningEfforts.length, 5);
-  assert.ok(result.requestedReasoningEfforts.every(effort => effort === "low"));
+  assert.equal(result.requestedReasoningSettings.length, 5);
+  assert.ok(result.requestedReasoningSettings.every((setting, index) =>
+    setting.modelId === (index % 2 === 0
+      ? "vendor/model-alpha:free"
+      : "vendor/model-beta:free")
+  ));
+  assert.ok(result.requestedReasoningSettings.every(setting =>
+    setting.modelId === "vendor/model-alpha:free"
+      ? JSON.stringify(setting.reasoning) === JSON.stringify({ enabled: false, effort: "none" }) &&
+        setting.reasoningEffort === null
+      : setting.reasoning === null && setting.reasoningEffort === "low"
+  ));
   assert.ok(result.report.stageResults.every(stage =>
     stage.attempts.every(attempt => attempt.reasoningEffort === "low")
   ));
