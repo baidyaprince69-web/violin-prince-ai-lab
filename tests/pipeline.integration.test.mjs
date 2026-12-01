@@ -65,6 +65,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
+  const requestedReasoningEfforts = [];
   const requestedPrompts = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
@@ -87,6 +88,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
       for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw);
       requestedModels.push(body.model);
+      requestedReasoningEfforts.push(body.reasoning_effort ?? null);
       const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
       const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
       const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
@@ -204,6 +206,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
     baseUrl: "http://127.0.0.1:" + address.port,
     requestedModels,
     requestedTokenBudgets,
+    requestedReasoningEfforts,
     requestedPrompts,
     close: () => new Promise(resolve => server.close(resolve))
   };
@@ -260,6 +263,7 @@ async function runScenario(options) {
       stderr,
       requestedModels: gateway.requestedModels,
       requestedTokenBudgets: gateway.requestedTokenBudgets,
+      requestedReasoningEfforts: gateway.requestedReasoningEfforts,
       requestedPrompts: gateway.requestedPrompts
     };
   } finally {
@@ -607,6 +611,17 @@ test("quality review rejects extra fields that could imply approval or verificat
   ));
   assert.equal(result.report.assembledOutput, null);
   assert.equal(result.report.finalValidation, null);
+});
+
+test("all specialist calls request low reasoning effort to reserve completion budget for JSON output", async () => {
+  const result = await runScenario({});
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(result.requestedReasoningEfforts.length, 5);
+  assert.ok(result.requestedReasoningEfforts.every(effort => effort === "low"));
+  assert.ok(result.report.stageResults.every(stage =>
+    stage.attempts.every(attempt => attempt.reasoningEffort === "low")
+  ));
 });
 
 test("quality review retries one HTTP 429 on the same model using the bounded Retry-After", async () => {
