@@ -37,6 +37,14 @@ A manually triggered GitHub Actions workflow:
 
 Your personal computer does not need to be on. The gateway exists only during the workflow run; it is not a permanent cloud service.
 
+## Automated local pipeline tests
+
+Before contacting any provider, the workflow runs a local mock-gateway test suite. These tests make no external AI requests and verify:
+- all five small tasks can be assembled into a four-scene, 20-second output;
+- a failed provider attempt can fall back to another mock model;
+- partial stage outputs remain in the report when a later stage fails;
+- the keyless-only route guard remains active.
+
 ## Run the experiment
 
 1. Open the **Actions** tab.
