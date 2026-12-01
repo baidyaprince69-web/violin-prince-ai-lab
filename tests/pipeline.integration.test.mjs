@@ -61,7 +61,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false, returnProductionApprovalInQualityReview = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false, returnProductionApprovalInQualityReview = false, rateLimitFirstQualityReviewAttempt = false, truncateFirstQualityReviewAttempt = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
@@ -115,6 +115,15 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
         return;
       }
 
+      if (rateLimitFirstQualityReviewAttempt && stageNumber === 5 && attemptNumber === 1) {
+        response.writeHead(429, {
+          "content-type": "application/json",
+          "retry-after": "1"
+        });
+        response.end(JSON.stringify({ error: { message: "mock rate limit; retry shortly" } }));
+        return;
+      }
+
       const shouldTruncateTopicBrief =
         (truncateFirstTopicBrief && stageNumber === 1 && attemptNumber === 1) ||
         (truncateSecondTopicBriefAttempt && stageNumber === 1 && attemptNumber === 2);
@@ -128,6 +137,22 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
           choices: [{
             finish_reason: "length",
             message: { content: '{"key_idea":"The violin bow' }
+          }],
+          usage: { prompt_tokens: 80, completion_tokens: body.max_tokens, total_tokens: 80 + body.max_tokens }
+        }));
+        return;
+      }
+
+      if (truncateFirstQualityReviewAttempt && stageNumber === 5 && attemptNumber === 1) {
+        response.writeHead(200, {
+          "content-type": "application/json",
+          "x-routed-via": "kilo/mock-model"
+        });
+        response.end(JSON.stringify({
+          model: body.model,
+          choices: [{
+            finish_reason: "length",
+            message: { content: '{"narration_visual_alignment":"The narration' }
           }],
           usage: { prompt_tokens: 80, completion_tokens: body.max_tokens, total_tokens: 80 + body.max_tokens }
         }));
@@ -582,6 +607,35 @@ test("quality review rejects extra fields that could imply approval or verificat
   ));
   assert.equal(result.report.assembledOutput, null);
   assert.equal(result.report.finalValidation, null);
+});
+
+test("quality review retries one HTTP 429 on the same model using the bounded Retry-After", async () => {
+  const result = await runScenario({ rateLimitFirstQualityReviewAttempt: true });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "success");
+  assert.equal(review.attempts.length, 2);
+  assert.equal(review.attempts[0].httpStatus, 429);
+  assert.match(review.attempts[0].error, /HTTP 429/);
+  assert.equal(review.attempts[1].status, "success");
+  assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
+  assert.deepEqual(review.attempts.map(attempt => attempt.maxTokens), [400, 400]);
+  assert.equal(result.report.assembledOutput.quality_review.continuity_notes.length, 1);
+});
+
+test("quality review retries a truncated compact response once with a smaller expanded token budget", async () => {
+  const result = await runScenario({ truncateFirstQualityReviewAttempt: true });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "success");
+  assert.equal(review.attempts.length, 2);
+  assert.equal(review.attempts[0].finishReason, "length");
+  assert.equal(review.attempts[0].maxTokens, 400);
+  assert.equal(review.attempts[1].maxTokens, 800);
+  assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
+  assert.equal(review.attempts[1].status, "success");
 });
 
 test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
