@@ -23,6 +23,18 @@ const encryptionKey = crypto.randomBytes(32).toString("hex");
 const config = {
   admin: { email: adminEmail, password: adminPassword },
   keys: keylessProviders,
+  // FreeLLMAPI's free catalog is a monthly snapshot. Declare the current
+  // anonymous Kilo Auto Free alias as a user-owned row so it is available
+  // even when the snapshot contains only retired Kilo model IDs.
+  models: [{
+    platform: "kilo",
+    modelId: "kilo-auto/free",
+    displayName: "Kilo Auto Free (anonymous)",
+    intelligenceRank: 65,
+    speedRank: 65,
+    contextWindow: 262144,
+    fallbackEnabled: true,
+  }],
   routing: { strategy: "balanced" },
 };
 
