@@ -40,6 +40,8 @@ Your personal computer does not need to be on. The gateway exists only during th
 ## Automated local pipeline tests
 
 Before contacting any provider, the workflow runs local tests. These tests make no external AI requests and verify:
+A separate `Validate AI Lab changes` workflow runs the same syntax checks and mock-provider regression suite on relevant pushes and pull requests. It does not start FreeLLMAPI, contact Kilo/OVH/AI Horde, read provider secrets, or spend provider credits.
+
 - the temporary config contains only the three approved keyless providers and imports only live Kilo catalogue rows marked free with zero input/output prices, including `kilo-auto/free`, without provider keys;
 - all five small tasks can be assembled into a four-scene, 20-second output only when the mandatory continuity/fact review also passes;
 - every specialist cycles through the live zero-priced Kilo text-model candidates, retries the same model once with an expanded token budget only when output is truncated, and uses Auto only as the final fallback;
