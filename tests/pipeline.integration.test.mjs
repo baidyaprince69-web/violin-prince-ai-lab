@@ -374,8 +374,18 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[0].modelId, "auto");
   assert.equal(narrationStage.attempts[1].modelId, "auto");
   assert.ok(result.report.stageResults.every(stage =>
-    stage.attempts.every(attempt => attempt.modelId === "auto" && attempt.routedPlatform === "kilo")
+    stage.attempts.every(attempt =>
+      attempt.modelId === "auto" &&
+      (attempt.status !== "success" || ["kilo", "ovh", "aihorde"].includes(attempt.routedPlatform))
+    )
   ));
+
+  // A failed HTTP attempt may not contain X-Routed-Via because the gateway
+  // rejects it before returning a successful completion. Route attribution is
+  // mandatory only for successful responses; the successful retry must prove
+  // it came from an approved anonymous provider.
+  assert.equal(narrationStage.attempts[0].routedPlatform, undefined);
+  assert.equal(narrationStage.attempts[1].routedPlatform, "kilo");
   assert.deepEqual(result.requestedModels, [
     "auto", "auto", "auto", "auto", "auto", "auto"
   ]);
