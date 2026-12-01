@@ -65,7 +65,7 @@ jobs:
       - name: Wait for gateway and obtain temporary inference key
         run: node scripts/get-gateway-key.mjs
 
-      - name: Evaluate up to five models with fallbacks
+      - name: Run five-stage pipeline across verified free models
         run: node scripts/evaluate.mjs
 
       - name: Upload evaluation report
