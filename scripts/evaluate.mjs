@@ -343,8 +343,6 @@ function validateScenePair(value, firstSceneNumber) {
 const pipelineResults = [];
 const pipelineOutputs = {};
 const stageContext = {};
-const maxAttemptsPerStage = 2;
-
 async function runStage(stage, stageIndex) {
   const attempts = [];
   const assignment = specialistModelAssignments[stageIndex] ?? {

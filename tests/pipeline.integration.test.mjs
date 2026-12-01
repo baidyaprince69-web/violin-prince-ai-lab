@@ -373,12 +373,12 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[1].status, "success");
   assert.equal(narrationStage.attempts[0].modelId, "vendor/model-beta:free");
   assert.equal(narrationStage.attempts[1].modelId, "vendor/model-alpha:free");
-  const preferredModelByStage = new Map(
-    result.report.specialistModelAssignments.map(item => [item.stageId, item.preferredModelId])
+  const assignmentByStage = new Map(
+    result.report.specialistModelAssignments.map(item => [item.stageId, item])
   );
   assert.ok(result.report.stageResults.every(stage =>
     stage.attempts.every((attempt, index) =>
-      attempt.modelId === preferredModelByStage.get(stage.stageId).attemptModelIds[index] &&
+      attempt.modelId === assignmentByStage.get(stage.stageId).attemptModelIds[index] &&
       (attempt.status !== "success" || ["kilo", "ovh", "aihorde"].includes(attempt.routedPlatform))
     )
   ));
@@ -390,10 +390,12 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[0].routedPlatform, undefined);
   assert.equal(narrationStage.attempts[1].routedPlatform, "kilo");
   assert.deepEqual(result.requestedModels, [
-    "vendor/model-alpha:free", "vendor/model-beta:free",
-    "vendor/model-alpha:free", "vendor/model-beta:free",
-    "vendor/model-alpha:free", "vendor/model-alpha:free",
-    "vendor/model-beta:free", "vendor/model-alpha:free"
+    "vendor/model-alpha:free",
+    "vendor/model-beta:free",
+    "vendor/model-alpha:free",
+    "vendor/model-alpha:free",
+    "vendor/model-beta:free",
+    "vendor/model-alpha:free"
   ]);
   assert.deepEqual(result.report.requestedModels, [
     "vendor/model-alpha:free", "vendor/model-beta:free"
