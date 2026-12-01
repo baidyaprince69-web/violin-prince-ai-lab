@@ -9,6 +9,7 @@ import test from "node:test";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const evaluatorPath = path.join(repoRoot, "scripts", "evaluate.mjs");
+const bootstrapPath = path.join(repoRoot, "scripts", "bootstrap.mjs");
 
 function responseForStage(stageNumber) {
   if (stageNumber === 1) {
@@ -54,14 +55,16 @@ function responseForStage(stageNumber) {
 
 async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false } = {}) {
   const stageAttempts = new Map();
+  const requestedModels = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
       const models = [
         {
-          id: "auto",
-          name: "Auto (router picks the best available model)",
-          owned_by: "freellmapi",
-          available: true
+          id: "kilo-auto/free",
+          name: "Kilo Auto Free (anonymous)",
+          owned_by: "kilo",
+          available: true,
+          execution_status: "ready"
         },
         ...Array.from({ length: 5 }, (_, index) => ({
           id: "mock-model-" + (index + 1),
@@ -80,6 +83,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
       let raw = "";
       for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw);
+      requestedModels.push(body.model);
       const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
       const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
       const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
@@ -121,6 +125,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
   const address = server.address();
   return {
     baseUrl: "http://127.0.0.1:" + address.port,
+    requestedModels,
     close: () => new Promise(resolve => server.close(resolve))
   };
 }
@@ -168,12 +173,56 @@ async function runScenario(options) {
       throw new Error("Evaluator did not write evaluation.json. stdout:\n" + stdout + "\nstderr:\n" + stderr + "\n" + error.message);
     }
 
-    return { exitCode, report, stdout, stderr };
+    return { exitCode, report, stdout, stderr, requestedModels: gateway.requestedModels };
   } finally {
     await gateway.close();
     await rm(temporaryDirectory, { recursive: true, force: true });
   }
 }
+
+
+async function runBootstrapScenario() {
+  const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "vp-bootstrap-test-"));
+  try {
+    const child = spawn(process.execPath, [bootstrapPath], {
+      cwd: repoRoot,
+      env: { ...process.env, RUNNER_TEMP: temporaryDirectory },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    const exitCode = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    const config = JSON.parse(await readFile(path.join(temporaryDirectory, "freellmapi-config.json"), "utf8"));
+    const runtime = JSON.parse(await readFile(path.join(temporaryDirectory, "freellmapi-runtime.json"), "utf8"));
+    return { exitCode, stdout, stderr, config, runtime };
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
+test("bootstrap registers Kilo Auto Free while keeping every provider keyless", async () => {
+  const result = await runBootstrapScenario();
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.deepEqual(
+    result.config.keys.map(item => item.platform).sort(),
+    ["aihorde", "kilo", "ovh"]
+  );
+  assert.ok(result.config.keys.every(item => !Object.prototype.hasOwnProperty.call(item, "key")));
+  assert.deepEqual(
+    result.config.models.map(item => ({ platform: item.platform, modelId: item.modelId })),
+    [{ platform: "kilo", modelId: "kilo-auto/free" }]
+  );
+  assert.equal(result.runtime.costPolicy.mode, "keyless-only");
+  assert.equal(result.runtime.costPolicy.personalProviderKeysIncluded, false);
+  assert.deepEqual(result.runtime.costPolicy.allowedPlatforms, ["kilo", "ovh", "aihorde"]);
+});
 
 test("small-task pipeline assembles a complete video plan and uses fallback after a provider failure", async () => {
   const result = await runScenario({ failFirstNarrationAttempt: true });
@@ -189,8 +238,10 @@ test("small-task pipeline assembles a complete video plan and uses fallback afte
   assert.equal(narrationStage.attempts.length, 2);
   assert.equal(narrationStage.attempts[0].status, "failed");
   assert.equal(narrationStage.attempts[1].status, "success");
-  assert.ok(narrationStage.attempts.every(attempt => attempt.modelId === "auto"));
-  assert.ok(result.report.stageResults.every(stage => stage.attempts.every(attempt => attempt.modelId === "auto")));
+  assert.ok(narrationStage.attempts.every(attempt => attempt.modelId === "kilo-auto/free"));
+  assert.ok(result.report.stageResults.every(stage => stage.attempts.every(attempt => attempt.modelId === "kilo-auto/free")));
+  assert.ok(result.requestedModels.length > 0);
+  assert.ok(result.requestedModels.every(model => model === "kilo-auto/free"));
 
   assert.equal(result.report.assembledOutput.scenes.length, 4);
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
