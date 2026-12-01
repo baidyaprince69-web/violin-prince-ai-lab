@@ -61,7 +61,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false, returnProductionApprovalInQualityReview = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
@@ -144,7 +144,9 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
             facts_to_verify: [],
             suggested_fixes: []
           }
-        : returnPlaceholderForTopicBrief && stageNumber === 1
+        : returnProductionApprovalInQualityReview && stageNumber === 5
+          ? { ...responseForStage(stageNumber), production_approval: true }
+          : returnPlaceholderForTopicBrief && stageNumber === 1
           ? {
               key_idea: "one sentence",
               candidate_claims: ["short claim 1", "short claim 2"],
@@ -564,6 +566,20 @@ test("a malformed or empty quality review prevents pipeline success and withhold
   assert.equal(review.status, "failed");
   assert.equal(review.attempts.length, 3);
   assert.ok(review.attempts.every(attempt => /too short|concrete continuity note|unresolved fact/i.test(attempt.error)));
+  assert.equal(result.report.assembledOutput, null);
+  assert.equal(result.report.finalValidation, null);
+});
+
+test("quality review rejects extra fields that could imply approval or verification", async () => {
+  const result = await runScenario({ returnProductionApprovalInQualityReview: true });
+
+  assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "failed");
+  assert.equal(review.attempts.length, 3);
+  assert.ok(review.attempts.every(attempt =>
+    attempt.error.includes("unsupported fields: production_approval")
+  ));
   assert.equal(result.report.assembledOutput, null);
   assert.equal(result.report.finalValidation, null);
 });
