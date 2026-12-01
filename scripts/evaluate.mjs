@@ -59,7 +59,10 @@ async function apiRequest(route, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status} from ${route}: ${data?.error?.message ?? "unknown error"}`);
+    const error = new Error(`HTTP ${response.status} from ${route}: ${data?.error?.message ?? "unknown error"}`);
+    error.status = response.status;
+    error.retryAfter = response.headers.get("retry-after");
+    throw error;
   }
   return { data, headers: response.headers };
 }
@@ -270,17 +273,17 @@ const stages = [
   {
     id: "quality_review",
     label: "Continuity and fact review",
-    maxTokens: 600,
+    maxTokens: 400,
     prompt: context => {
       const allScenes = context.scenes_1_2.scenes.concat(context.scenes_3_4.scenes);
       const compactScenes = allScenes.map(scene => ({
         scene_number: scene.scene_number,
         duration_seconds: scene.duration_seconds,
-        visual: String(scene.visual ?? "").slice(0, 220),
-        motion: String(scene.motion ?? "").slice(0, 180),
-        camera: String(scene.camera ?? "").slice(0, 120),
-        lighting: String(scene.lighting ?? "").slice(0, 120),
-        transition: String(scene.transition ?? "").slice(0, 120),
+        visual: String(scene.visual ?? "").slice(0, 160),
+        motion: String(scene.motion ?? "").slice(0, 130),
+        camera: String(scene.camera ?? "").slice(0, 80),
+        lighting: String(scene.lighting ?? "").slice(0, 80),
+        transition: String(scene.transition ?? "").slice(0, 80),
       }));
       const factsToCheck = [
         ...(context.research_brief.facts_to_verify ?? []),
@@ -289,14 +292,14 @@ const stages = [
       return "TASK 5 OF 5 — QUALITY REVIEW ONLY; DO NOT REWRITE OR APPROVE FOR PRODUCTION\n" +
         "Review this compact plan: " + JSON.stringify({
           topic,
-          key_idea: context.research_brief.key_idea,
-          narration: context.narration.narration,
-          facts_to_verify: [...new Set(factsToCheck)].slice(0, 5),
+          key_idea: String(context.research_brief.key_idea ?? "").slice(0, 160),
+          narration: String(context.narration.narration ?? "").slice(0, 420),
+          facts_to_verify: [...new Set(factsToCheck)].slice(0, 3).map(claim => String(claim).slice(0, 140)),
           scenes: compactScenes,
         }) + "\n\n" +
-        "Check narration-to-visual alignment, continuity, total timing, and factual claims that still need independent source verification. You have NOT browsed or fact-checked externally. " +
-        "Return exactly one concise JSON object with these keys: narration_visual_alignment (one specific sentence), continuity_summary (one specific sentence), timing_summary (one specific sentence), issues (array of concise strings; may be empty), continuity_notes (one or two specific strings), facts_to_verify (at least one unresolved claim), suggested_fixes (array of concise strings; may be empty only when there are no issues). " +
-        "Keep the whole response under 180 words. Use only details supported by the supplied plan. Do not invent sources or claim that a claim is verified. Return only the seven requested keys; do not add approval, verification, or other metadata fields. No production approval.";
+        "Check alignment, continuity, total timing, and claims still needing external verification. You have NOT browsed or fact-checked externally. " +
+        "Return exactly one JSON object with these seven keys: narration_visual_alignment, continuity_summary, timing_summary (each one sentence, maximum 16 words); issues (0–2 short items); continuity_notes (exactly one concrete item); facts_to_verify (1–2 unresolved claims); suggested_fixes (0–2 short items, required when issues are present). " +
+        "Keep the complete response below 90 words. Use only supplied details. Return only these seven keys; no approval or verification metadata. No production approval.";
     },
     validate: value => {
       if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -322,19 +325,33 @@ const stages = [
       requireMeaningfulString(value.timing_summary, "Quality review timing_summary", 16);
 
       const arrayFields = ["issues", "continuity_notes", "facts_to_verify", "suggested_fixes"];
+      const maximumItems = { issues: 2, continuity_notes: 1, facts_to_verify: 2, suggested_fixes: 2 };
+      const reviewText = [
+        value.narration_visual_alignment,
+        value.continuity_summary,
+        value.timing_summary,
+        ...arrayFields.flatMap(field => value[field] ?? []),
+      ];
+      const reviewWordCount = reviewText.join(" ").trim().split(/\s+/).filter(Boolean).length;
+      if (reviewWordCount > 110) {
+        throw new Error("Quality review exceeds the 110-word output limit.");
+      }
       for (const field of arrayFields) {
         if (!Array.isArray(value[field])) {
           throw new Error("Quality review " + field + " must be an array.");
         }
-        if (value[field].length > 5) {
-          throw new Error("Quality review " + field + " must contain no more than five concise items.");
+        if (value[field].length > maximumItems[field]) {
+          throw new Error("Quality review " + field + " must contain no more than " + maximumItems[field] + " concise items.");
         }
-        value[field].forEach((item, index) =>
-          requireMeaningfulString(item, "Quality review " + field + " item " + (index + 1), 12)
-        );
+        value[field].forEach((item, index) => {
+          const cleanItem = requireMeaningfulString(item, "Quality review " + field + " item " + (index + 1), 12);
+          if (cleanItem.split(/\s+/).length > 22) {
+            throw new Error("Quality review " + field + " items must stay under 23 words.");
+          }
+        });
       }
-      if (value.continuity_notes.length < 1) {
-        throw new Error("Quality review must include at least one concrete continuity note.");
+      if (value.continuity_notes.length !== 1) {
+        throw new Error("Quality review must include exactly one concrete continuity note.");
       }
       if (value.facts_to_verify.length < 1) {
         throw new Error("Quality review must retain at least one unresolved fact for independent verification.");
@@ -422,6 +439,7 @@ async function runStage(stage, stageIndex) {
     ? assignment.attemptModelIds
     : [autoRouterModelId];
   let expandedTokenRetryUsed = false;
+  let rateLimitRetryUsed = false;
 
   for (let candidateIndex = 0; candidateIndex < attemptModelIds.length; candidateIndex += 1) {
     const requestModelId = attemptModelIds[candidateIndex];
@@ -496,10 +514,27 @@ async function runStage(stage, stageIndex) {
         };
       } catch (error) {
         attempt.error = error.message;
+        if (Number.isInteger(error.status)) attempt.httpStatus = error.status;
         attempts.push(attempt);
         console.log("Stage " + stage.id + " model " + requestModelId + " failed: " + error.message);
 
-        // A 404, 429, invalid JSON, placeholder, or route-guard rejection moves
+        // A rate limit gets one bounded retry on the same model. Honor a
+        // reasonable Retry-After value, capped at five seconds, then continue.
+        if (Number(error.status) === 429 && !rateLimitRetryUsed) {
+          rateLimitRetryUsed = true;
+          const retryAfterSeconds = Number(error.retryAfter);
+          const retryDelayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+            ? Math.min(Math.max(retryAfterSeconds * 1000, 1_000), 5_000)
+            : 2_000;
+          console.log(
+            "Stage " + stage.id + ": retrying the same model once after HTTP 429 in " +
+            retryDelayMs + "ms."
+          );
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+          continue;
+        }
+
+        // A 404, repeated 429, invalid JSON, placeholder, or route-guard rejection moves
         // straight to the next live model. Only finish_reason=length earns one
         // same-model retry, and that retry is bounded to one per stage.
         if (attempt.finishReason === "length" && !expandedTokenRetryUsed) {
