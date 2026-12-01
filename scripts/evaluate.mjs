@@ -139,10 +139,6 @@ while (Date.now() <= discoveryDeadline) {
     model.id.length > 0 &&
     model.available === true &&
     model.execution_status === "ready" &&
-    // This catalog entry was returned as ready but the chat endpoint rejected it with 404.
-    !staleModelIds.has(model.id) &&
-    // Do not filter by owned_by: FreeLLMAPI's Unify mode legitimately labels
-    // real model rows as "freellmapi". Router aliases are excluded by ID shape.
     !["auto", "fusion"].includes(model.id) &&
     !model.id.startsWith("auto:") &&
     !model.id.startsWith("claude-")
@@ -154,27 +150,21 @@ while (Date.now() <= discoveryDeadline) {
   }
   candidates = [...unique.values()];
 
-  // Prefer distinct provider owners, then fill the remaining slots with other
-  // ready model IDs. The extra slots are fallbacks if an earlier route fails.
-  selected = [];
-  const seenOwners = new Set();
-
-  for (const model of candidates) {
-    const owner = String(model.owned_by ?? "unknown");
-    if (!seenOwners.has(owner)) {
-      selected.push(model);
-      seenOwners.add(owner);
-    }
-    if (selected.length === MAX_MODEL_ATTEMPTS) break;
-  }
-
-  if (selected.length < MAX_MODEL_ATTEMPTS) {
-    for (const model of candidates) {
-      if (!selected.some(item => item.id === model.id)) selected.push(model);
-      if (selected.length === MAX_MODEL_ATTEMPTS) break;
-    }
-  }
-
+  // IMPORTANT: send the virtual "auto" model, not a hard-pinned catalog row.
+  // FreeLLMAPI's router can then fail over across the configured keyless chain
+  // when an individual upstream model is stale, missing, or rate-limited.
+  const autoRoute = catalog.find(model =>
+    model && model.id === "auto" && model.available === true
+  );
+  selected = autoRoute
+    ? [{
+        id: "auto",
+        name: "FreeLLMAPI Auto Router (keyless chain)",
+        owned_by: "freellmapi",
+        available: true,
+        execution_status: "ready",
+      }]
+    : [];
   if (selected.length > 0) break;
 
   const statusCounts = catalog.reduce((counts, model) => {
@@ -205,7 +195,7 @@ const catalogDiagnostics = {
   waitedAtMostSeconds: 180,
 };
 
-console.log(`Found ${candidates.length} ready model(s); evaluating up to ${selected.length} model(s), including fallbacks.`);
+console.log(`Found ${candidates.length} ready catalog model(s); using FreeLLMAPI auto-routing across the active keyless chain.`);
 
 const stages = [
   {
@@ -318,31 +308,30 @@ const pipelineOutputs = {};
 const stageContext = {};
 const maxAttemptsPerStage = 2;
 
-async function runStage(stage, stageIndex) {
-  const primaryIndex = stageIndex % selected.length;
-  const candidateIndexes = [primaryIndex];
-  if (selected.length > 1) candidateIndexes.push((primaryIndex + 1) % selected.length);
-  const attemptedIds = new Set();
+async function runStage(stage) {
+  const model = selected[0];
   const attempts = [];
 
-  for (const candidateIndex of candidateIndexes.slice(0, maxAttemptsPerStage)) {
-    const model = selected[candidateIndex];
-    if (!model || attemptedIds.has(model.id)) continue;
-    attemptedIds.add(model.id);
+  for (let attemptIndex = 0; attemptIndex < maxAttemptsPerStage; attemptIndex += 1) {
+    if (attemptIndex > 0) {
+      console.log("Stage " + stage.id + ": retrying FreeLLMAPI auto-route after a short backoff.");
+      await new Promise(resolve => setTimeout(resolve, 2_000));
+    }
 
     const attempt = {
-      modelId: model.id,
-      modelName: model.name ?? model.id,
+      modelId: "auto",
+      modelName: "FreeLLMAPI Auto Router (keyless chain)",
       status: "failed",
+      attemptNumber: attemptIndex + 1,
     };
 
     try {
-      console.log("Stage " + stage.id + ": trying " + model.id);
+      console.log("Stage " + stage.id + ": requesting auto-route (attempt " + (attemptIndex + 1) + "/" + maxAttemptsPerStage + ")");
       const response = await apiRequest("/v1/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          model: model.id,
+          model: "auto",
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: stage.prompt(stageContext) },
@@ -372,8 +361,8 @@ async function runStage(stage, stageIndex) {
         stageId: stage.id,
         label: stage.label,
         status: "success",
-        modelId: model.id,
-        modelName: model.name ?? model.id,
+        modelId: "auto",
+        modelName: "FreeLLMAPI Auto Router (keyless chain)",
         routedVia,
         routedPlatform,
         usage: attempt.usage,
@@ -383,7 +372,7 @@ async function runStage(stage, stageIndex) {
     } catch (error) {
       attempt.error = error.message;
       attempts.push(attempt);
-      console.log("Stage " + stage.id + " attempt failed: " + model.id + " — " + error.message);
+      console.log("Stage " + stage.id + " auto-route attempt failed: " + error.message);
     }
   }
 
@@ -392,11 +381,11 @@ async function runStage(stage, stageIndex) {
     label: stage.label,
     status: "failed",
     attempts,
-    error: "No model completed this stage with valid JSON on an approved keyless route.",
+    error: "FreeLLMAPI auto-routing could not complete this stage after two attempts on the approved keyless chain.",
   };
 }
 
-console.log("Starting five-stage small-task pipeline. Each stage has a short prompt and a 2-model maximum.");
+console.log("Starting five-stage small-task pipeline. Each stage uses FreeLLMAPI auto-routing and a maximum of two attempts.");
 const stagePrerequisites = {
   research_brief: [],
   narration: ["research_brief"],
@@ -420,7 +409,7 @@ for (let stageIndex = 0; stageIndex < stages.length; stageIndex += 1) {
     continue;
   }
 
-  const result = await runStage(stage, stageIndex);
+  const result = await runStage(stage);
   pipelineResults.push(result);
   if (result.status === "success") {
     pipelineOutputs[stage.id] = result.output;
@@ -496,6 +485,7 @@ const lines = [
   "- **Generated:** " + report.generatedAt,
   "- **Topic:** " + topic,
   "- **Pipeline:** " + report.pipelineMode,
+  "- **Routing:** FreeLLMAPI auto (not pinned to a possibly stale model ID)",
   "- **Ready model count:** " + candidates.length,
   "- **Candidate models:** " + selected.length,
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
@@ -504,6 +494,7 @@ const lines = [
   "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
+  "> Each specialist task uses model `auto`, allowing FreeLLMAPI to fail over across the active keyless provider chain instead of pinning a stale model ID.",
   "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
   "| Stage | Status | Model | Route | Tokens | Attempts |",
