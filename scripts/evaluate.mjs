@@ -89,6 +89,16 @@ function parseJsonObject(text) {
   }
 }
 
+function requireMeaningfulString(value, label, minLength = 12) {
+  if (typeof value !== "string") throw new Error(label + " must be a string.");
+  const text = value.trim();
+  const placeholder = /^(?:one sentence|short claim(?: \d+)?|one visual analogy|claim needing source verification|opening hook|short title|38 to 56 spoken words|observable action over time|specific issue or empty|short note|claim that needs external verification|small actionable fix|\.\.\.)$/i;
+  if (text.length < minLength || placeholder.test(text) || /\b(?:placeholder|lorem ipsum|insert here|fill in|todo)\b/i.test(text)) {
+    throw new Error(label + " is too short or appears to contain template placeholder text.");
+  }
+  return text;
+}
+
 function scoreOutput(value) {
   const narration = typeof value?.narration === "string" ? value.narration.trim() : "";
   const words = narration ? narration.split(/\s+/).filter(Boolean).length : 0;
@@ -188,76 +198,86 @@ const stages = [
   {
     id: "research_brief",
     label: "Topic brief",
-    maxTokens: 420,
+    maxTokens: 900,
     prompt: () =>
       "TASK 1 OF 5 — TOPIC BRIEF\n" +
       "Topic: " + topic + "\n\n" +
-      "Identify one focused, explainable idea for a 20-second educational violin Short. Return JSON with: " +
-      '{"key_idea":"one sentence","candidate_claims":["short claim 1","short claim 2"],"analogy":"one visual analogy","facts_to_verify":["claim needing source verification"]}.\n' +
-      "Keep to two candidate claims maximum. Do not fabricate citations, studies, or exact measurements. This is a planning brief, not verified research.",
+      "Choose one focused, explainable idea for a 20-second educational violin Short. Return one JSON object with these keys: " +
+      "key_idea (one specific complete sentence), candidate_claims (one or two specific factual claims), analogy (one concrete visual analogy), facts_to_verify (one or more claims needing independent checking). " +
+      "Use real topic-specific content in every value. Never copy schema labels or placeholder wording into the answer.\n" +
+      "Do not invent citations, studies, or exact measurements. This is a planning brief, not verified research.",
     validate: value => {
-      if (!value || typeof value.key_idea !== "string" || !value.key_idea.trim()) throw new Error("Research brief is missing key_idea.");
+      if (!value || typeof value !== "object") throw new Error("Research brief must be a JSON object.");
+      requireMeaningfulString(value.key_idea, "Research brief key_idea", 30);
       if (!Array.isArray(value.candidate_claims) || value.candidate_claims.length < 1 || value.candidate_claims.length > 2) throw new Error("Research brief must contain one or two candidate_claims.");
-      if (!Array.isArray(value.facts_to_verify)) throw new Error("Research brief must include facts_to_verify.");
+      value.candidate_claims.forEach((claim, index) => requireMeaningfulString(claim, "Candidate claim " + (index + 1), 24));
+      requireMeaningfulString(value.analogy, "Research brief analogy", 16);
+      if (!Array.isArray(value.facts_to_verify) || value.facts_to_verify.length < 1) throw new Error("Research brief must list at least one claim requiring verification.");
+      value.facts_to_verify.forEach((claim, index) => requireMeaningfulString(claim, "Fact to verify " + (index + 1), 12));
     },
   },
   {
     id: "narration",
     label: "Narration",
-    maxTokens: 430,
+    maxTokens: 850,
     prompt: context =>
       "TASK 2 OF 5 — WRITE ONLY THE VOICEOVER\n" +
       "Topic: " + topic + "\n" +
       "Topic brief: " + JSON.stringify(context.research_brief) + "\n\n" +
-      "Write one natural 20–24-second narration of 38–56 spoken words with a strong first-three-second hook. Use only the focused idea. Be clear and conversational. Do not add unsupported technical claims. Return JSON: " +
-      '{"title":"short title","hook":"opening hook","narration":"38 to 56 spoken words","facts_to_verify":["unverified claims used"]}.\n' +
-      "Do not write scene directions in this task.",
+      "Write a natural 20–24-second narration of 38–56 spoken words with a strong first-three-second hook. Use only the focused idea. Be clear and conversational. Do not add unsupported technical claims. " +
+      "Return one JSON object with keys title (short specific title), hook (the exact opening words), narration (the complete 38–56-word voiceover), and facts_to_verify (claims needing independent checking). " +
+      "Every value must be actual finished content, not instructions, labels, or placeholders. Do not include scene directions.",
     validate: value => {
-      if (!value || typeof value.title !== "string" || typeof value.hook !== "string" || typeof value.narration !== "string") throw new Error("Narration JSON is missing title, hook, or narration.");
-      const words = value.narration.trim().split(/\s+/).filter(Boolean).length;
+      if (!value || typeof value !== "object") throw new Error("Narration must be a JSON object.");
+      requireMeaningfulString(value.title, "Narration title", 4);
+      requireMeaningfulString(value.hook, "Narration hook", 8);
+      const narration = requireMeaningfulString(value.narration, "Narration", 80);
+      const words = narration.split(/\s+/).filter(Boolean).length;
       if (words < 30 || words > 65) throw new Error("Narration must contain 30–65 words; received " + words + ".");
       if (!Array.isArray(value.facts_to_verify)) throw new Error("Narration must include facts_to_verify.");
+      value.facts_to_verify.forEach((claim, index) => requireMeaningfulString(claim, "Narration fact to verify " + (index + 1), 12));
     },
   },
   {
     id: "scenes_1_2",
     label: "Scenes 1–2",
-    maxTokens: 650,
+    maxTokens: 1300,
     prompt: context =>
       "TASK 3 OF 5 — DIRECT ONLY SCENES 1 AND 2\n" +
       "Topic: " + topic + "\n" +
       "Brief: " + JSON.stringify(context.research_brief) + "\n" +
       "Narration: " + context.narration.narration + "\n\n" +
-      "Design exactly two connected 5-second scenes for the opening half. Show visible, continuous motion in each scene (not a static image or slideshow). Keep the visuals feasible as motion graphics or carefully directed 2.5D animation. Include one clear subject, action, camera movement, lighting, and a transition. Return JSON: " +
-      '{"scenes":[{"scene_number":1,"duration_seconds":5,"visual":"...","motion":"observable action over time","camera":"...","lighting":"...","transition":"..."} ,{"scene_number":2,"duration_seconds":5,"visual":"...","motion":"...","camera":"...","lighting":"...","transition":"..."}]}.\n' +
+      "Design exactly two connected 5-second scenes for the opening half. Show visible, continuous motion in each scene (not a static image or slideshow). Keep the visuals feasible as motion graphics or carefully directed 2.5D animation. Include one clear subject, action, camera movement, lighting, and a transition. " +
+      "Return one JSON object with a scenes array of exactly two objects; each object must contain scene_number, duration_seconds, visual, motion, camera, lighting, and transition. " +
+      "Write detailed, specific descriptions for this topic. Do not copy field names, instructions, ellipses, or placeholder phrases into values.\n" +
       "The two durations must total 10 seconds. Avoid requiring accurate human hand anatomy unless essential.",
     validate: value => validateScenePair(value, 1),
   },
   {
     id: "scenes_3_4",
     label: "Scenes 3–4",
-    maxTokens: 650,
+    maxTokens: 1300,
     prompt: context =>
       "TASK 4 OF 5 — DIRECT ONLY SCENES 3 AND 4\n" +
       "Topic: " + topic + "\n" +
       "Narration: " + context.narration.narration + "\n" +
       "Opening scenes: " + JSON.stringify(context.scenes_1_2.scenes) + "\n\n" +
-      "Continue the visual story from scene 2. Do not restart the same visual. Design exactly two connected 5-second scenes that complete the explanation and land the ending. Preserve visual continuity, motion direction, palette and subject identity. Return the same JSON schema with scene_number 3 and 4. Each scene needs visual, observable motion, camera, lighting, transition. Total duration for these two scenes must be 10 seconds.",
+      "Continue the visual story from scene 2. Do not restart the same visual. Design exactly two connected 5-second scenes that complete the explanation and land the ending. Preserve visual continuity, motion direction, palette and subject identity. " +
+      "Return one JSON object with a scenes array containing scene_number 3 and 4. Each scene must have detailed visual, observable motion, camera, lighting, and transition descriptions. Total duration for these two scenes must be 10 seconds. Do not use placeholder text.",
     validate: value => validateScenePair(value, 3),
   },
   {
     id: "quality_review",
     label: "Continuity and fact review",
-    maxTokens: 380,
+    maxTokens: 750,
     prompt: context =>
       "TASK 5 OF 5 — REVIEW, DO NOT REWRITE\n" +
       "Topic: " + topic + "\n" +
       "Research brief: " + JSON.stringify(context.research_brief) + "\n" +
       "Narration: " + JSON.stringify(context.narration) + "\n" +
       "Four-scene plan: " + JSON.stringify(context.scenes_1_2.scenes.concat(context.scenes_3_4.scenes)) + "\n\n" +
-      "Check only narration/visual consistency, continuity between scenes, timing, and factual claims that need source verification. Do not claim external fact-checking. Do not approve for production. Return JSON: " +
-      '{"issues":["specific issue or empty"],"continuity_notes":["short note"],"facts_to_verify":["claim that needs external verification"],"suggested_fixes":["small actionable fix"]}.\n' +
-      "Keep each list short. Use empty arrays when none.",
+      "Check only narration/visual consistency, continuity between scenes, timing, and factual claims that need source verification. Do not claim external fact-checking. Do not approve for production. " +
+      "Return one JSON object with four arrays: issues, continuity_notes, facts_to_verify, suggested_fixes. Use concise, specific observations. Empty arrays are allowed when appropriate. Do not use placeholder phrases.",
     validate: value => {
       if (!value || !Array.isArray(value.issues) || !Array.isArray(value.continuity_notes) ||
           !Array.isArray(value.facts_to_verify) || !Array.isArray(value.suggested_fixes)) {
@@ -276,10 +296,9 @@ function validateScenePair(value, firstSceneNumber) {
     const expectedNumber = firstSceneNumber + i;
     const required = ["visual", "motion", "camera", "lighting", "transition"];
     if (!scene || typeof scene !== "object") throw new Error("Scene " + expectedNumber + " is not an object.");
+    const minimumLengths = { visual: 24, motion: 24, camera: 10, lighting: 10, transition: 12 };
     for (const field of required) {
-      if (typeof scene[field] !== "string" || !scene[field].trim()) {
-        throw new Error("Scene " + expectedNumber + " is missing " + field + ".");
-      }
+      requireMeaningfulString(scene[field], "Scene " + expectedNumber + " " + field, minimumLengths[field]);
     }
     const duration = Number(scene.duration_seconds);
     if (!Number.isFinite(duration) || duration !== 5) {
@@ -289,6 +308,7 @@ function validateScenePair(value, firstSceneNumber) {
     scene.duration_seconds = duration;
   }
 }
+
 
 const pipelineResults = [];
 const pipelineOutputs = {};
@@ -307,11 +327,19 @@ async function runStage(stage, stageIndex) {
     };
   }
 
-  const firstModelIndex = stageIndex % selected.length;
-  const attemptLimit = Math.min(maxAttemptsPerStage, selected.length);
+  const directModels = selected.filter(model => model.id !== requiredModelId);
+  const autoFreeModel = selected.find(model => model.id === requiredModelId) ?? null;
+  const primaryModel = directModels.length
+    ? directModels[stageIndex % directModels.length]
+    : autoFreeModel;
+  const fallbackModel = autoFreeModel && primaryModel?.id !== autoFreeModel.id
+    ? autoFreeModel
+    : directModels.find(model => model.id !== primaryModel?.id) ?? null;
+  const candidates = [primaryModel, fallbackModel].filter(Boolean);
+  const attemptLimit = Math.min(maxAttemptsPerStage, candidates.length);
 
   for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
-    const model = selected[(firstModelIndex + attemptIndex) % selected.length];
+    const model = candidates[attemptIndex];
     if (attemptIndex > 0) {
       console.log(
         "Stage " + stage.id + ": falling back to a different live free model after the previous model failed."
@@ -341,11 +369,15 @@ async function runStage(stage, stageIndex) {
             { role: "user", content: stage.prompt(stageContext) },
           ],
           max_tokens: stage.maxTokens,
+          temperature: 0.2,
         }),
         signal: AbortSignal.timeout(75_000),
       });
 
-      const responseText = extractText(response.data?.choices?.[0]?.message);
+      const message = response.data?.choices?.[0]?.message;
+      const responseText = extractText(message);
+      attempt.finishReason = response.data?.choices?.[0]?.finish_reason ?? null;
+      attempt.responseContentLength = responseText.length;
       const routedVia = response.headers.get("x-routed-via") ?? response.data?.model ?? "not reported";
       const routedPlatform = String(routedVia).split("/")[0].trim().toLowerCase();
       attempt.routedVia = routedVia;
@@ -356,6 +388,7 @@ async function runStage(stage, stageIndex) {
         throw new Error("Cost guard rejected an unverified upstream route: " + routedVia);
       }
 
+      if (attempt.finishReason === "length") throw new Error("Model output was truncated at max_tokens before validation.");
       const parsed = parseJsonObject(responseText);
       stage.validate(parsed);
       attempt.status = "success";
@@ -391,7 +424,7 @@ async function runStage(stage, stageIndex) {
 
 console.log(
   "Starting five-stage specialist pipeline across " + selected.length +
-  " bootstrap-verified Kilo free-model candidate(s), with at most two distinct model attempts per stage."
+  " bootstrap-verified Kilo free-model candidate(s); each stage tries a rotated direct model first and Auto Free as its preferred fallback."
 );
 const stagePrerequisites = {
   research_brief: [],
