@@ -58,9 +58,10 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
+  const requestedTokenBudgets = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
       // FreeLLMAPI's unified model list exposes canonical IDs, not necessarily
@@ -88,6 +89,11 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
       const attemptKey = "stage-" + stageNumber;
       const attemptNumber = (stageAttempts.get(attemptKey) ?? 0) + 1;
       stageAttempts.set(attemptKey, attemptNumber);
+      requestedTokenBudgets.push({
+        stageNumber,
+        attemptNumber,
+        maxTokens: body.max_tokens
+      });
 
       const shouldFail =
         (failFirstNarrationAttempt && stageNumber === 2 && attemptNumber === 1) ||
@@ -96,6 +102,22 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
       if (shouldFail) {
         response.writeHead(503, { "content-type": "application/json" });
         response.end(JSON.stringify({ error: { message: "mock temporary provider failure" } }));
+        return;
+      }
+
+      if (truncateFirstTopicBrief && stageNumber === 1 && attemptNumber === 1) {
+        response.writeHead(200, {
+          "content-type": "application/json",
+          "x-routed-via": "kilo/mock-model"
+        });
+        response.end(JSON.stringify({
+          model: body.model,
+          choices: [{
+            finish_reason: "length",
+            message: { content: '{"key_idea":"The violin bow' }
+          }],
+          usage: { prompt_tokens: 80, completion_tokens: body.max_tokens, total_tokens: 80 + body.max_tokens }
+        }));
         return;
       }
 
@@ -131,6 +153,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
   return {
     baseUrl: "http://127.0.0.1:" + address.port,
     requestedModels,
+    requestedTokenBudgets,
     close: () => new Promise(resolve => server.close(resolve))
   };
 }
@@ -179,7 +202,14 @@ async function runScenario(options) {
       throw new Error("Evaluator did not write evaluation.json. stdout:\n" + stdout + "\nstderr:\n" + stderr + "\n" + error.message);
     }
 
-    return { exitCode, report, stdout, stderr, requestedModels: gateway.requestedModels };
+    return {
+      exitCode,
+      report,
+      stdout,
+      stderr,
+      requestedModels: gateway.requestedModels,
+      requestedTokenBudgets: gateway.requestedTokenBudgets
+    };
   } finally {
     await gateway.close();
     await rm(temporaryDirectory, { recursive: true, force: true });
@@ -393,6 +423,27 @@ test("topic brief rejects schema-placeholder text and retries through Auto", asy
     attempt.error.includes("template placeholder")
   ));
   assert.equal(result.report.assembledOutput, null);
+});
+
+test("topic brief retries truncated output once with a larger token budget through Auto", async () => {
+  const result = await runScenario({ truncateFirstTopicBrief: true });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
+  assert.equal(researchStage.status, "success");
+  assert.equal(researchStage.attempts.length, 2);
+  assert.equal(researchStage.attempts[0].finishReason, "length");
+  assert.match(researchStage.attempts[0].error, /truncated at max_tokens/);
+  assert.equal(researchStage.attempts[0].maxTokens, 900);
+  assert.equal(researchStage.attempts[1].maxTokens, 1800);
+  assert.equal(researchStage.attempts[1].status, "success");
+  assert.deepEqual(result.requestedModels.slice(0, 2), ["auto", "auto"]);
+  assert.deepEqual(
+    result.requestedTokenBudgets.filter(item => item.stageNumber === 1).map(item => item.maxTokens),
+    [900, 1800]
+  );
+  assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
+  assert.equal(result.report.assembledOutput.production_approval, false);
 });
 
 test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
