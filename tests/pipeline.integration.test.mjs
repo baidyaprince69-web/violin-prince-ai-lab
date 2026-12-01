@@ -52,7 +52,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false } = {}) {
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
       const models = Array.from({ length: 5 }, (_, index) => ({
@@ -89,7 +89,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
       const output = responseForStage(stageNumber);
       response.writeHead(200, {
         "content-type": "application/json",
-        "x-routed-via": "kilo/" + body.model
+        "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/" + body.model : "kilo/" + body.model
       });
       response.end(JSON.stringify({
         model: body.model,
@@ -192,10 +192,28 @@ test("partial stage outputs remain in the report when a later stage and its fall
   assert.equal(result.report.assembledOutput, null);
   assert.equal(result.report.stageResults.find(stage => stage.stageId === "research_brief").status, "success");
   assert.equal(result.report.stageResults.find(stage => stage.stageId === "narration").status, "success");
-  assert.equal(result.report.stageResults.find(stage => stage.stageId === "scenes_1_2").status, "success");
+  const openingScenes = result.report.stageResults.find(stage => stage.stageId === "scenes_1_2");
+  assert.equal(openingScenes.status, "success");
+  assert.equal(openingScenes.output.scenes.length, 2);
+  assert.ok(result.report.stageResults.find(stage => stage.stageId === "research_brief").output.key_idea);
 
   const failedStage = result.report.stageResults.find(stage => stage.stageId === "scenes_3_4");
   assert.equal(failedStage.status, "failed");
   assert.equal(failedStage.attempts.length, 2);
   assert.equal(result.report.stageResults.find(stage => stage.stageId === "quality_review").status, "skipped");
+});
+
+
+test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
+  const result = await runScenario({ reportUnapprovedRouteForFirstStage: true });
+
+  assert.equal(result.exitCode, 1);
+  const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
+  assert.equal(researchStage.status, "failed");
+  assert.equal(researchStage.attempts.length, 2);
+  assert.ok(researchStage.attempts.every(attempt =>
+    attempt.error.includes("Cost guard rejected an unverified upstream route")
+  ));
+  assert.equal(result.report.costPolicy.mode, "keyless-only");
+  assert.equal(result.report.assembledOutput, null);
 });
