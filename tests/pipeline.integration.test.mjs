@@ -53,15 +53,24 @@ function responseForStage(stageNumber) {
 }
 
 async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false } = {}) {
+  const stageAttempts = new Map();
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
-      const models = Array.from({ length: 5 }, (_, index) => ({
-        id: "mock-model-" + (index + 1),
-        name: "Mock Model " + (index + 1),
-        owned_by: "mock-owner-" + (index + 1),
-        available: true,
-        execution_status: "ready"
-      }));
+      const models = [
+        {
+          id: "auto",
+          name: "Auto (router picks the best available model)",
+          owned_by: "freellmapi",
+          available: true
+        },
+        ...Array.from({ length: 5 }, (_, index) => ({
+          id: "mock-model-" + (index + 1),
+          name: "Mock Model " + (index + 1),
+          owned_by: "mock-owner-" + (index + 1),
+          available: true,
+          execution_status: "ready"
+        }))
+      ];
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ data: models }));
       return;
@@ -74,11 +83,13 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
       const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
       const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
       const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
-      const modelNumber = Number(String(body.model).split("-").at(-1));
+      const attemptKey = "stage-" + stageNumber;
+      const attemptNumber = (stageAttempts.get(attemptKey) ?? 0) + 1;
+      stageAttempts.set(attemptKey, attemptNumber);
 
       const shouldFail =
-        (failFirstNarrationAttempt && stageNumber === 2 && modelNumber === 2) ||
-        (failBothClosingSceneAttempts && stageNumber === 4 && (modelNumber === 4 || modelNumber === 5));
+        (failFirstNarrationAttempt && stageNumber === 2 && attemptNumber === 1) ||
+        (failBothClosingSceneAttempts && stageNumber === 4 && attemptNumber <= 2);
 
       if (shouldFail) {
         response.writeHead(503, { "content-type": "application/json" });
@@ -89,7 +100,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
       const output = responseForStage(stageNumber);
       response.writeHead(200, {
         "content-type": "application/json",
-        "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/" + body.model : "kilo/" + body.model
+        "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/mock-model" : "kilo/mock-model"
       });
       response.end(JSON.stringify({
         model: body.model,
@@ -178,6 +189,8 @@ test("small-task pipeline assembles a complete video plan and uses fallback afte
   assert.equal(narrationStage.attempts.length, 2);
   assert.equal(narrationStage.attempts[0].status, "failed");
   assert.equal(narrationStage.attempts[1].status, "success");
+  assert.ok(narrationStage.attempts.every(attempt => attempt.modelId === "auto"));
+  assert.ok(result.report.stageResults.every(stage => stage.attempts.every(attempt => attempt.modelId === "auto")));
 
   assert.equal(result.report.assembledOutput.scenes.length, 4);
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
