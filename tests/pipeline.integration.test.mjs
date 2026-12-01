@@ -97,7 +97,7 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
 
       const shouldFail =
         (failFirstNarrationAttempt && stageNumber === 2 && attemptNumber === 1) ||
-        (failBothClosingSceneAttempts && stageNumber === 4 && attemptNumber <= 2);
+        (failBothClosingSceneAttempts && stageNumber === 4 && attemptNumber <= 3);
 
       if (shouldFail) {
         response.writeHead(503, { "content-type": "application/json" });
@@ -372,13 +372,13 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[0].status, "failed");
   assert.equal(narrationStage.attempts[1].status, "success");
   assert.equal(narrationStage.attempts[0].modelId, "vendor/model-beta:free");
-  assert.equal(narrationStage.attempts[1].modelId, "auto");
+  assert.equal(narrationStage.attempts[1].modelId, "vendor/model-alpha:free");
   const preferredModelByStage = new Map(
     result.report.specialistModelAssignments.map(item => [item.stageId, item.preferredModelId])
   );
   assert.ok(result.report.stageResults.every(stage =>
     stage.attempts.every((attempt, index) =>
-      attempt.modelId === (index === 0 ? preferredModelByStage.get(stage.stageId) : "auto") &&
+      attempt.modelId === preferredModelByStage.get(stage.stageId).attemptModelIds[index] &&
       (attempt.status !== "success" || ["kilo", "ovh", "aihorde"].includes(attempt.routedPlatform))
     )
   ));
@@ -391,14 +391,16 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[1].routedPlatform, "kilo");
   assert.deepEqual(result.requestedModels, [
     "vendor/model-alpha:free", "vendor/model-beta:free",
-    "auto", "auto", "auto", "auto"
+    "vendor/model-alpha:free", "vendor/model-beta:free",
+    "vendor/model-alpha:free", "vendor/model-alpha:free",
+    "vendor/model-beta:free", "vendor/model-alpha:free"
   ]);
   assert.deepEqual(result.report.requestedModels, [
-    "vendor/model-alpha:free", "vendor/model-beta:free", "auto"
+    "vendor/model-alpha:free", "vendor/model-beta:free"
   ]);
   assert.deepEqual(
     result.report.specialistModelAssignments.map(item => item.preferredModelId),
-    ["vendor/model-alpha:free", "vendor/model-beta:free", "auto", "auto", "auto"]
+    ["vendor/model-alpha:free", "vendor/model-beta:free", "vendor/model-alpha:free", "vendor/model-beta:free", "vendor/model-alpha:free"]
   );
   assert.equal(
     new Set(result.report.specialistModelAssignments.filter(item => item.usesDedicatedModel).map(item => item.preferredModelId)).size,
@@ -427,7 +429,10 @@ test("partial stage outputs remain in the report when a later stage and its fall
 
   const failedStage = result.report.stageResults.find(stage => stage.stageId === "scenes_3_4");
   assert.equal(failedStage.status, "failed");
-  assert.equal(failedStage.attempts.length, 2);
+  assert.equal(failedStage.attempts.length, 3);
+  assert.deepEqual(failedStage.attempts.map(attempt => attempt.modelId), [
+    "vendor/model-beta:free", "vendor/model-alpha:free", "auto"
+  ]);
   assert.equal(result.report.stageResults.find(stage => stage.stageId === "quality_review").status, "skipped");
 });
 
@@ -439,10 +444,13 @@ test("topic brief rejects schema-placeholder text and retries through Auto", asy
   assert.equal(result.exitCode, 1);
   const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
   assert.equal(researchStage.status, "failed");
-  assert.equal(researchStage.attempts.length, 2);
-  assert.equal(researchStage.attempts[0].modelId, "vendor/model-alpha:free");
-  assert.equal(researchStage.attempts[1].modelId, "auto");
-  assert.deepEqual(result.requestedModels, ["vendor/model-alpha:free", "auto"]);
+  assert.equal(researchStage.attempts.length, 3);
+  assert.deepEqual(researchStage.attempts.map(attempt => attempt.modelId), [
+    "vendor/model-alpha:free", "vendor/model-beta:free", "auto"
+  ]);
+  assert.deepEqual(result.requestedModels, [
+    "vendor/model-alpha:free", "vendor/model-beta:free", "auto"
+  ]);
   assert.ok(researchStage.attempts.every(attempt =>
     attempt.error.includes("template placeholder")
   ));
@@ -460,8 +468,9 @@ test("topic brief retries truncated output once with a larger token budget throu
   assert.match(researchStage.attempts[0].error, /truncated at max_tokens/);
   assert.equal(researchStage.attempts[0].maxTokens, 900);
   assert.equal(researchStage.attempts[1].maxTokens, 1800);
+  assert.equal(researchStage.attempts[1].modelId, "vendor/model-beta:free");
   assert.equal(researchStage.attempts[1].status, "success");
-  assert.deepEqual(result.requestedModels.slice(0, 2), ["vendor/model-alpha:free", "auto"]);
+  assert.deepEqual(result.requestedModels.slice(0, 2), ["vendor/model-alpha:free", "vendor/model-beta:free"]);
   assert.deepEqual(
     result.requestedTokenBudgets.filter(item => item.stageNumber === 1).map(item => item.maxTokens),
     [900, 1800]
@@ -476,7 +485,7 @@ test("unapproved routes are rejected even when the mock model returns valid JSON
   assert.equal(result.exitCode, 1);
   const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
   assert.equal(researchStage.status, "failed");
-  assert.equal(researchStage.attempts.length, 2);
+  assert.equal(researchStage.attempts.length, 3);
   assert.ok(researchStage.attempts.every(attempt =>
     attempt.error.includes("Cost guard rejected an unverified upstream route")
   ));

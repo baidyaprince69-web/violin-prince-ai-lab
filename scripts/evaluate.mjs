@@ -288,16 +288,31 @@ const stages = [
   },
 ];
 
-// Give each specialist a different live, zero-priced Kilo model when available.
-// Failures and truncated responses broaden to Auto rather than retrying a pinned model.
+// Give each specialist a preferred live, zero-priced Kilo model, then a
+// different verified model as its retry. The broad Auto router is last because
+// its default chain may contain stale catalogue entries.
 const directKiloModels = selected.filter(model => model.id !== requiredModelId);
 const specialistModelAssignments = stages.map((stage, index) => {
-  const preferredModel = directKiloModels[index] ?? null;
+  const preferredModel = directKiloModels.length
+    ? directKiloModels[index % directKiloModels.length]
+    : null;
+  const alternateModel = directKiloModels.length > 1
+    ? directKiloModels[(index + 1) % directKiloModels.length]
+    : null;
+  const attemptModelIds = preferredModel
+    ? [
+        preferredModel.id,
+        ...(alternateModel ? [alternateModel.id] : []),
+        autoRouterModelId,
+      ]
+    : [autoRouterModelId, autoRouterModelId];
   return {
     stageId: stage.id,
     label: stage.label,
     preferredModelId: preferredModel?.id ?? autoRouterModelId,
-    fallbackModelId: autoRouterModelId,
+    fallbackModelId: alternateModel?.id ?? autoRouterModelId,
+    finalFallbackModelId: autoRouterModelId,
+    attemptModelIds,
     usesDedicatedModel: Boolean(preferredModel),
   };
 });
@@ -335,6 +350,7 @@ async function runStage(stage, stageIndex) {
   const assignment = specialistModelAssignments[stageIndex] ?? {
     preferredModelId: autoRouterModelId,
     fallbackModelId: autoRouterModelId,
+    attemptModelIds: [autoRouterModelId, autoRouterModelId],
   };
   if (selected.length === 0) {
     return {
@@ -346,25 +362,27 @@ async function runStage(stage, stageIndex) {
     };
   }
 
-  // Do not pin the request to a provider-specific model ID. The upstream Kilo
-  // catalog may rate-limit one ID while other anonymous routes remain usable.
-  // FreeLLMAPI's virtual "auto" model walks its enabled fallback chain.
-  const attemptLimit = maxAttemptsPerStage;
+  // Use only IDs verified by the live zero-price Kilo catalogue before the
+  // broad Auto router. Auto is the final fallback because its default chain can
+  // contain older catalogue entries that are no longer served upstream.
+  const attemptModelIds = assignment.attemptModelIds ?? [
+    assignment.preferredModelId,
+    assignment.fallbackModelId,
+    autoRouterModelId,
+  ];
+  const attemptLimit = attemptModelIds.length;
 
   for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
-    const previousAttempt = attempts.at(-1);
-    const requestModelIdForAttempt = attemptIndex === 0
-      ? assignment.preferredModelId
-      : assignment.fallbackModelId;
-    const attemptMaxTokens = previousAttempt?.finishReason === "length"
+    const requestModelIdForAttempt = attemptModelIds[attemptIndex];
+    const previousTruncation = attempts.some(item => item.finishReason === "length");
+    const attemptMaxTokens = previousTruncation
       ? Math.min(stage.maxTokens * 2, 2_600)
       : stage.maxTokens;
 
     if (attemptIndex > 0) {
       console.log(
-        previousAttempt?.finishReason === "length"
-          ? "Stage " + stage.id + ": retrying the Auto router once with an expanded max_tokens budget (" + attemptMaxTokens + ")."
-          : "Stage " + stage.id + ": retrying the Auto router after the previous attempt failed."
+        "Stage " + stage.id + ": retrying with " + requestModelIdForAttempt +
+        (previousTruncation ? " and an expanded max_tokens budget (" + attemptMaxTokens + ")." : ".")
       );
       await new Promise(resolve => setTimeout(resolve, 1_000));
     }
@@ -443,12 +461,12 @@ async function runStage(stage, stageIndex) {
     label: stage.label,
     status: "failed",
     attempts,
-    error: "Both FreeLLMAPI Auto-router attempts failed for this stage.",
+    error: "All " + attempts.length + " verified-model and Auto-fallback attempts failed for this stage.",
   };
 }
 
 console.log(
-  "Starting five-stage specialist pipeline with one preferred zero-priced Kilo model per role where available; failed or truncated attempts retry through FreeLLMAPI model=auto."
+  "Starting five specialist tasks with live zero-priced Kilo model assignments, a different verified-model retry, and FreeLLMAPI Auto as the final fallback."
 );
 const stagePrerequisites = {
   research_brief: [],
@@ -539,7 +557,7 @@ const report = {
     allowedPlatforms: [...allowedKeylessPlatforms],
     allowedKiloModels: declaredKiloModelIds,
     personalProviderKeysIncluded: false,
-    note: "Each specialist is assigned a distinct direct Kilo text model when enough live zero-priced candidates exist. If that preferred model fails or truncates, the retry uses FreeLLMAPI Auto across the enabled anonymous keyless provider pool. No personal provider keys are included, and responses from unapproved provider routes are rejected.",
+    note: "Each specialist tries its assigned live zero-priced Kilo model, then a different verified Kilo model, then FreeLLMAPI Auto as the final fallback. No personal provider keys are included, and responses from unapproved provider routes are rejected.",
   },
   note: "This is a text and scene-planning pipeline only. The structural score does not verify factual accuracy, artistic quality, animation, rendering, or production readiness.",
 };
@@ -564,7 +582,7 @@ const lines = [
   "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
-  "> Each specialist gets a different preferred zero-priced Kilo model when the live pool has enough candidates. A failed or truncated attempt retries through model=auto, which can fail over across enabled anonymous providers and models. The report records the requested model, actual X-Routed-Via route, and fallback trail.",
+  "> Each specialist tries a preferred live zero-priced Kilo model, then a different live Kilo model, and only then model=auto. The report records requested models, actual X-Routed-Via routes, and the fallback trail.",
   "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
   "| Stage | Status | Model | Route | Tokens | Attempts |",
