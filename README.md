@@ -74,7 +74,7 @@ The evaluator uses a five-stage small-task pipeline. It does not ask every model
 4. **Closing scenes:** a specialist continues the visual action with scenes 3–4, five seconds each.
 5. **Quality review:** a final model checks continuity, timing, and claims that still need source verification.
 
-Each task uses a small output-token budget (420, 430, 650, 650, and 380 tokens respectively). Each stage has at most one fallback model attempt. The workflow assembles the four scenes locally and checks that the final plan is 20 seconds long and includes observable motion directions.
+Each task uses a small output-token budget (420, 430, 650, 650, and 380 tokens respectively). Requests use FreeLLMAPI's virtual `auto` model rather than pinning one catalog ID; this allows the gateway's active keyless routing chain to move past a stale or unavailable upstream model. Each stage can retry the auto-route once after a short backoff. The workflow assembles the four scenes locally and checks that the final plan is 20 seconds long and includes observable motion directions.
 
 The quality reviewer does not browse the web or independently verify facts. All factual claims listed in the report still require external checking.
 
