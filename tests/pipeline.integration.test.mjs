@@ -341,24 +341,17 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts.length, 2);
   assert.equal(narrationStage.attempts[0].status, "failed");
   assert.equal(narrationStage.attempts[1].status, "success");
-  assert.equal(narrationStage.attempts[0].modelId, "vendor/model-beta:free");
-  assert.equal(narrationStage.attempts[1].modelId, "kilo-auto/free");
+  assert.equal(narrationStage.attempts[0].modelId, "auto");
+  assert.equal(narrationStage.attempts[1].modelId, "auto");
   assert.ok(result.report.stageResults.every(stage =>
-    stage.attempts.every(attempt => result.report.costPolicy.allowedKiloModels.includes(attempt.modelId))
+    stage.attempts.every(attempt => attempt.modelId === "auto" && attempt.routedPlatform === "kilo")
   ));
-  assert.ok(result.requestedModels.length >= 3);
-  assert.deepEqual(result.report.costPolicy.allowedKiloModels, MOCK_KILO_MODEL_IDS);
-  const primaryModels = result.report.stageResults.map(stage => stage.attempts[0]?.modelId);
-  assert.deepEqual(primaryModels, [
-    "vendor/model-alpha:free",
-    "vendor/model-beta:free",
-    "vendor/model-alpha:free",
-    "vendor/model-beta:free",
-    "vendor/model-alpha:free"
+  assert.deepEqual(result.requestedModels, [
+    "auto", "auto", "auto", "auto", "auto", "auto"
   ]);
-  assert.ok(result.report.stageResults.every(stage =>
-    stage.attempts.length === 1 || stage.attempts[1].modelId === "kilo-auto/free"
-  ));
+  assert.deepEqual(result.report.requestedModels, ["auto"]);
+  assert.deepEqual(result.report.candidateModelIds, MOCK_KILO_MODEL_IDS);
+  assert.deepEqual(result.report.costPolicy.allowedKiloModels, MOCK_KILO_MODEL_IDS);
 
   assert.equal(result.report.assembledOutput.scenes.length, 4);
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
@@ -386,15 +379,16 @@ test("partial stage outputs remain in the report when a later stage and its fall
 
 
 
-test("topic brief rejects schema-placeholder text and retries with Auto Free", async () => {
+test("topic brief rejects schema-placeholder text and retries through Auto", async () => {
   const result = await runScenario({ returnPlaceholderForTopicBrief: true });
 
   assert.equal(result.exitCode, 1);
   const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
   assert.equal(researchStage.status, "failed");
   assert.equal(researchStage.attempts.length, 2);
-  assert.equal(researchStage.attempts[0].modelId, "vendor/model-alpha:free");
-  assert.equal(researchStage.attempts[1].modelId, "kilo-auto/free");
+  assert.equal(researchStage.attempts[0].modelId, "auto");
+  assert.equal(researchStage.attempts[1].modelId, "auto");
+  assert.deepEqual(result.requestedModels, ["auto", "auto"]);
   assert.ok(researchStage.attempts.every(attempt =>
     attempt.error.includes("template placeholder")
   ));
