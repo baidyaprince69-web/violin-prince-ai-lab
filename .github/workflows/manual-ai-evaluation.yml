@@ -20,7 +20,7 @@ jobs:
   evaluate:
     name: Start temporary gateway and compare models
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
     env:
       EVALUATION_TOPIC: ${{ inputs.topic }}
       FREELLMAPI_BASE_URL: http://127.0.0.1:3001

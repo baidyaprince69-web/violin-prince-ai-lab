@@ -288,32 +288,26 @@ const stages = [
   },
 ];
 
-// Give each specialist a preferred live, zero-priced Kilo model, then a
-// different verified model as its retry. The broad Auto router is last because
-// its default chain may contain stale catalogue entries.
+// Give each specialist the full live zero-priced Kilo text-model pool in a
+// rotated order. This keeps stale entries in FreeLLMAPI's broad Auto chain out
+// of the normal path; Auto is used only after every live Kilo candidate fails.
 const directKiloModels = selected.filter(model => model.id !== requiredModelId);
 const specialistModelAssignments = stages.map((stage, index) => {
-  const preferredModel = directKiloModels.length
-    ? directKiloModels[index % directKiloModels.length]
-    : null;
-  const alternateModel = directKiloModels.length > 1
-    ? directKiloModels[(index + 1) % directKiloModels.length]
-    : null;
-  const attemptModelIds = preferredModel
-    ? [
-        preferredModel.id,
-        ...(alternateModel ? [alternateModel.id] : []),
-        autoRouterModelId,
-      ]
-    : [autoRouterModelId, autoRouterModelId];
+  const orderedDirectModels = directKiloModels.map((_, offset) =>
+    directKiloModels[(index + offset) % directKiloModels.length]
+  );
+  const attemptModelIds = [
+    ...orderedDirectModels.map(model => model.id),
+    autoRouterModelId,
+  ];
   return {
     stageId: stage.id,
     label: stage.label,
-    preferredModelId: preferredModel?.id ?? autoRouterModelId,
-    fallbackModelId: alternateModel?.id ?? autoRouterModelId,
+    preferredModelId: orderedDirectModels[0]?.id ?? autoRouterModelId,
+    fallbackModelId: orderedDirectModels[1]?.id ?? autoRouterModelId,
     finalFallbackModelId: autoRouterModelId,
     attemptModelIds,
-    usesDedicatedModel: Boolean(preferredModel),
+    usesDedicatedModel: orderedDirectModels.length > 0,
   };
 });
 
@@ -343,12 +337,13 @@ function validateScenePair(value, firstSceneNumber) {
 const pipelineResults = [];
 const pipelineOutputs = {};
 const stageContext = {};
+
 async function runStage(stage, stageIndex) {
   const attempts = [];
   const assignment = specialistModelAssignments[stageIndex] ?? {
     preferredModelId: autoRouterModelId,
     fallbackModelId: autoRouterModelId,
-    attemptModelIds: [autoRouterModelId, autoRouterModelId],
+    attemptModelIds: [autoRouterModelId],
   };
   if (selected.length === 0) {
     return {
@@ -360,97 +355,112 @@ async function runStage(stage, stageIndex) {
     };
   }
 
-  // Use only IDs verified by the live zero-price Kilo catalogue before the
-  // broad Auto router. Auto is the final fallback because its default chain can
-  // contain older catalogue entries that are no longer served upstream.
-  const attemptModelIds = assignment.attemptModelIds ?? [
-    assignment.preferredModelId,
-    assignment.fallbackModelId,
-    autoRouterModelId,
-  ];
-  const attemptLimit = attemptModelIds.length;
+  // Each ID before Auto came from the current Kilo catalogue and was verified
+  // as text-capable and exactly zero-priced by bootstrap. Try every candidate
+  // in this stage's rotated order. If a model truncates, retry THAT SAME model
+  // once with a larger budget before moving on to the next candidate.
+  const attemptModelIds = Array.isArray(assignment.attemptModelIds) &&
+      assignment.attemptModelIds.length > 0
+    ? assignment.attemptModelIds
+    : [autoRouterModelId];
+  let expandedTokenRetryUsed = false;
 
-  for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
-    const requestModelIdForAttempt = attemptModelIds[attemptIndex];
-    const previousTruncation = attempts.some(item => item.finishReason === "length");
-    const attemptMaxTokens = previousTruncation
-      ? Math.min(stage.maxTokens * 2, 2_600)
-      : stage.maxTokens;
+  for (let candidateIndex = 0; candidateIndex < attemptModelIds.length; candidateIndex += 1) {
+    const requestModelId = attemptModelIds[candidateIndex];
+    let attemptMaxTokens = stage.maxTokens;
 
-    if (attemptIndex > 0) {
-      console.log(
-        "Stage " + stage.id + ": retrying with " + requestModelIdForAttempt +
-        (previousTruncation ? " and an expanded max_tokens budget (" + attemptMaxTokens + ")." : ".")
-      );
-      await new Promise(resolve => setTimeout(resolve, 1_000));
+    while (true) {
+      const attempt = {
+        modelId: requestModelId,
+        modelName: requestModelId === autoRouterModelId ? "FreeLLMAPI Auto Router" : requestModelId,
+        status: "failed",
+        attemptNumber: attempts.length + 1,
+        candidateNumber: candidateIndex + 1,
+        maxTokens: attemptMaxTokens,
+      };
+
+      try {
+        console.log(
+          "Stage " + stage.id + ": requesting " + requestModelId +
+          " (candidate " + (candidateIndex + 1) + "/" + attemptModelIds.length +
+          ", call " + attempt.attemptNumber + ")"
+        );
+        const response = await apiRequest("/v1/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: requestModelId,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: stage.prompt(stageContext) },
+            ],
+            max_tokens: attemptMaxTokens,
+            temperature: 0.2,
+          }),
+          signal: AbortSignal.timeout(75_000),
+        });
+
+        const message = response.data?.choices?.[0]?.message;
+        const responseText = extractText(message);
+        attempt.finishReason = response.data?.choices?.[0]?.finish_reason ?? null;
+        attempt.responseContentLength = responseText.length;
+        const routedVia = response.headers.get("x-routed-via") ?? response.data?.model ?? "not reported";
+        const routedPlatform = String(routedVia).split("/")[0].trim().toLowerCase();
+        attempt.routedVia = routedVia;
+        attempt.routedPlatform = routedPlatform;
+        attempt.usage = response.data?.usage ?? null;
+        attempt.fallbackAttempts = response.headers.get("x-fallback-attempts") ?? null;
+        attempt.fallbackTrail = response.headers.get("x-fallback-trail") ?? null;
+
+        if (!allowedKeylessPlatforms.has(routedPlatform)) {
+          throw new Error("Cost guard rejected an unverified upstream route: " + routedVia);
+        }
+        if (attempt.finishReason === "length") {
+          throw new Error("Model output was truncated at max_tokens before validation.");
+        }
+
+        const parsed = parseJsonObject(responseText);
+        stage.validate(parsed);
+        attempt.status = "success";
+        attempt.output = parsed;
+        attempts.push(attempt);
+        return {
+          stageId: stage.id,
+          label: stage.label,
+          status: "success",
+          modelId: requestModelId,
+          modelName: requestModelId === autoRouterModelId ? "FreeLLMAPI Auto Router" : requestModelId,
+          routedVia,
+          routedPlatform,
+          usage: attempt.usage,
+          attempts,
+          output: parsed,
+        };
+      } catch (error) {
+        attempt.error = error.message;
+        attempts.push(attempt);
+        console.log("Stage " + stage.id + " model " + requestModelId + " failed: " + error.message);
+
+        // A 404, 429, invalid JSON, placeholder, or route-guard rejection moves
+        // straight to the next live model. Only finish_reason=length earns one
+        // same-model retry, and that retry is bounded to one per stage.
+        if (attempt.finishReason === "length" && !expandedTokenRetryUsed) {
+          expandedTokenRetryUsed = true;
+          attemptMaxTokens = Math.min(stage.maxTokens * 2, 2_600);
+          console.log(
+            "Stage " + stage.id + ": the same model returned a truncated response; retrying it once with max_tokens=" +
+            attemptMaxTokens + "."
+          );
+          await new Promise(resolve => setTimeout(resolve, 1_000));
+          continue;
+        }
+        break;
+      }
     }
 
-    const attempt = {
-      modelId: requestModelIdForAttempt,
-      modelName: requestModelIdForAttempt === autoRouterModelId ? "FreeLLMAPI Auto Router" : requestModelIdForAttempt,
-      status: "failed",
-      attemptNumber: attemptIndex + 1,
-      maxTokens: attemptMaxTokens,
-    };
-
-    try {
-      console.log(
-        "Stage " + stage.id + ": requesting " + requestModelIdForAttempt +
-        " (candidate " + (attemptIndex + 1) + "/" + attemptLimit + ")"
-      );
-      const response = await apiRequest("/v1/chat/completions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model: requestModelIdForAttempt,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: stage.prompt(stageContext) },
-          ],
-          max_tokens: attemptMaxTokens,
-          temperature: 0.2,
-        }),
-        signal: AbortSignal.timeout(75_000),
-      });
-
-      const message = response.data?.choices?.[0]?.message;
-      const responseText = extractText(message);
-      attempt.finishReason = response.data?.choices?.[0]?.finish_reason ?? null;
-      attempt.responseContentLength = responseText.length;
-      const routedVia = response.headers.get("x-routed-via") ?? response.data?.model ?? "not reported";
-      const routedPlatform = String(routedVia).split("/")[0].trim().toLowerCase();
-      attempt.routedVia = routedVia;
-      attempt.routedPlatform = routedPlatform;
-      attempt.usage = response.data?.usage ?? null;
-      attempt.fallbackAttempts = response.headers.get("x-fallback-attempts") ?? null;
-      attempt.fallbackTrail = response.headers.get("x-fallback-trail") ?? null;
-
-      if (!allowedKeylessPlatforms.has(routedPlatform)) {
-        throw new Error("Cost guard rejected an unverified upstream route: " + routedVia);
-      }
-
-      if (attempt.finishReason === "length") throw new Error("Model output was truncated at max_tokens before validation.");
-      const parsed = parseJsonObject(responseText);
-      stage.validate(parsed);
-      attempt.status = "success";
-      attempt.output = parsed;
-      attempts.push(attempt);
-      return {
-        stageId: stage.id,
-        label: stage.label,
-        status: "success",
-        modelId: requestModelIdForAttempt,
-        modelName: requestModelIdForAttempt === autoRouterModelId ? "FreeLLMAPI Auto Router" : requestModelIdForAttempt,
-        routedVia,
-        routedPlatform,
-        usage: attempt.usage,
-        attempts,
-        output: parsed,
-      };
-    } catch (error) {
-      attempt.error = error.message;
-      attempts.push(attempt);
-      console.log("Stage " + stage.id + " model " + requestModelIdForAttempt + " failed: " + error.message);
+    if (candidateIndex < attemptModelIds.length - 1) {
+      console.log("Stage " + stage.id + ": moving to the next verified model candidate.");
+      await new Promise(resolve => setTimeout(resolve, 1_000));
     }
   }
 
@@ -459,7 +469,7 @@ async function runStage(stage, stageIndex) {
     label: stage.label,
     status: "failed",
     attempts,
-    error: "All " + attempts.length + " verified-model and Auto-fallback attempts failed for this stage.",
+    error: "All " + attempts.length + " live zero-priced model and final Auto-fallback attempts failed for this stage.",
   };
 }
 

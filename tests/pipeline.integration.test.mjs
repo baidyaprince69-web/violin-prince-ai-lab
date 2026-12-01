@@ -58,7 +58,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
@@ -95,17 +95,25 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
         maxTokens: body.max_tokens
       });
 
+      const mockModelNotFound =
+        failFirstTopicBriefAttempt && stageNumber === 1 && attemptNumber === 1;
       const shouldFail =
+        mockModelNotFound ||
         (failFirstNarrationAttempt && stageNumber === 2 && attemptNumber === 1) ||
         (failAllClosingSceneAttempts && stageNumber === 4 && attemptNumber <= 3);
 
       if (shouldFail) {
-        response.writeHead(503, { "content-type": "application/json" });
-        response.end(JSON.stringify({ error: { message: "mock temporary provider failure" } }));
+        const status = mockModelNotFound ? 404 : 503;
+        const message = mockModelNotFound ? "mock model not found upstream" : "mock temporary provider failure";
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message } }));
         return;
       }
 
-      if (truncateFirstTopicBrief && stageNumber === 1 && attemptNumber === 1) {
+      const shouldTruncateTopicBrief =
+        (truncateFirstTopicBrief && stageNumber === 1 && attemptNumber === 1) ||
+        (truncateSecondTopicBriefAttempt && stageNumber === 1 && attemptNumber === 2);
+      if (shouldTruncateTopicBrief) {
         response.writeHead(200, {
           "content-type": "application/json",
           "x-routed-via": "kilo/mock-model"
@@ -459,7 +467,7 @@ test("topic brief rejects schema-placeholder text across live models and Auto fa
   assert.equal(result.report.assembledOutput, null);
 });
 
-test("topic brief retries truncated output with a larger budget on the next live model", async () => {
+test("topic brief retries the same model once with a larger token budget after truncation", async () => {
   const result = await runScenario({ truncateFirstTopicBrief: true });
 
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
@@ -470,15 +478,45 @@ test("topic brief retries truncated output with a larger budget on the next live
   assert.match(researchStage.attempts[0].error, /truncated at max_tokens/);
   assert.equal(researchStage.attempts[0].maxTokens, 900);
   assert.equal(researchStage.attempts[1].maxTokens, 1800);
-  assert.equal(researchStage.attempts[1].modelId, "vendor/model-beta:free");
+  assert.equal(researchStage.attempts[1].modelId, "vendor/model-alpha:free");
   assert.equal(researchStage.attempts[1].status, "success");
-  assert.deepEqual(result.requestedModels.slice(0, 2), ["vendor/model-alpha:free", "vendor/model-beta:free"]);
+  assert.deepEqual(result.requestedModels.slice(0, 2), ["vendor/model-alpha:free", "vendor/model-alpha:free"]);
   assert.deepEqual(
     result.requestedTokenBudgets.filter(item => item.stageNumber === 1).map(item => item.maxTokens),
     [900, 1800]
   );
   assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
   assert.equal(result.report.assembledOutput.production_approval, false);
+});
+
+test("a 404 advances to the next live model, then a truncated response retries that same model with more tokens", async () => {
+  const result = await runScenario({
+    failFirstTopicBriefAttempt: true,
+    truncateSecondTopicBriefAttempt: true
+  });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
+  assert.equal(researchStage.status, "success");
+  assert.equal(researchStage.attempts.length, 3);
+  assert.match(researchStage.attempts[0].error, /HTTP 404.*mock model not found upstream/);
+  assert.equal(researchStage.attempts[0].modelId, "vendor/model-alpha:free");
+  assert.equal(researchStage.attempts[1].modelId, "vendor/model-beta:free");
+  assert.equal(researchStage.attempts[1].finishReason, "length");
+  assert.equal(researchStage.attempts[1].maxTokens, 900);
+  assert.equal(researchStage.attempts[2].modelId, "vendor/model-beta:free");
+  assert.equal(researchStage.attempts[2].maxTokens, 1800);
+  assert.equal(researchStage.attempts[2].status, "success");
+  assert.deepEqual(result.requestedModels.slice(0, 3), [
+    "vendor/model-alpha:free",
+    "vendor/model-beta:free",
+    "vendor/model-beta:free"
+  ]);
+  assert.deepEqual(
+    result.requestedTokenBudgets.filter(item => item.stageNumber === 1).map(item => item.maxTokens),
+    [900, 900, 1800]
+  );
+  assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
 });
 
 test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
