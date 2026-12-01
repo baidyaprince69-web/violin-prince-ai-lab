@@ -32,10 +32,14 @@ async function fetchLiveKiloFreeModels() {
     throw new Error("Kilo public model catalog returned no model rows.");
   }
 
+  const isExplicitlyZero = value =>
+    (typeof value === "number" && Number.isFinite(value) && value === 0) ||
+    (typeof value === "string" && value.trim().length > 0 && Number.isFinite(Number(value)) && Number(value) === 0);
+
   const isVerifiedFree = model =>
     model?.isFree === true &&
-    Number(model?.pricing?.prompt) === 0 &&
-    Number(model?.pricing?.completion) === 0;
+    isExplicitlyZero(model?.pricing?.prompt) &&
+    isExplicitlyZero(model?.pricing?.completion);
 
   const directFreeModels = models
     .filter(model => {
