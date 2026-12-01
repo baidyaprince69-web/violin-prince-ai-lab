@@ -15,6 +15,7 @@ const outputMarkdown = path.join(runnerTemp, "evaluation.md");
 const outputJson = path.join(runnerTemp, "evaluation.json");
 
 const allowedKeylessPlatforms = new Set(["kilo", "ovh", "aihorde"]);
+const requiredModelId = "kilo-auto/free";
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
 if (!fs.existsSync(runtimePath)) {
   throw new Error("Missing runtime cost-policy file; refusing to run inference.");
@@ -147,21 +148,14 @@ while (Date.now() <= discoveryDeadline) {
   }
   candidates = [...unique.values()];
 
-  // IMPORTANT: send the virtual "auto" model, not a hard-pinned catalog row.
-  // FreeLLMAPI's router can then fail over across the configured keyless chain
-  // when an individual upstream model is stale, missing, or rate-limited.
-  const autoRoute = catalog.find(model =>
-    model && model.id === "auto" && model.available === true
+  // Use the explicitly declared Kilo Auto Free alias. Unlike the free
+  // monthly catalog's older individual model rows, this provider-level alias
+  // lets Kilo choose a currently available anonymous model upstream.
+  const keylessRoute = catalog.find(model =>
+    model && model.id === requiredModelId && model.available === true &&
+    model.execution_status === "ready"
   );
-  selected = autoRoute
-    ? [{
-        id: "auto",
-        name: "FreeLLMAPI Auto Router (keyless chain)",
-        owned_by: "freellmapi",
-        available: true,
-        execution_status: "ready",
-      }]
-    : [];
+  selected = keylessRoute ? [keylessRoute] : [];
   if (selected.length > 0) break;
 
   const statusCounts = catalog.reduce((counts, model) => {
@@ -192,7 +186,7 @@ const catalogDiagnostics = {
   waitedAtMostSeconds: 180,
 };
 
-console.log(`Found ${candidates.length} ready catalog model(s); using FreeLLMAPI auto-routing across the active keyless chain.`);
+console.log(`Found ${candidates.length} ready catalog model(s); using the explicit ${requiredModelId} anonymous route.`);
 
 const stages = [
   {
@@ -311,24 +305,24 @@ async function runStage(stage) {
 
   for (let attemptIndex = 0; attemptIndex < maxAttemptsPerStage; attemptIndex += 1) {
     if (attemptIndex > 0) {
-      console.log("Stage " + stage.id + ": retrying FreeLLMAPI auto-route after a short backoff.");
+      console.log("Stage " + stage.id + ": retrying the Kilo Auto Free route after a short backoff.");
       await new Promise(resolve => setTimeout(resolve, 2_000));
     }
 
     const attempt = {
-      modelId: "auto",
-      modelName: "FreeLLMAPI Auto Router (keyless chain)",
+      modelId: selected[0].id,
+      modelName: selected[0].name ?? "Kilo Auto Free (anonymous)",
       status: "failed",
       attemptNumber: attemptIndex + 1,
     };
 
     try {
-      console.log("Stage " + stage.id + ": requesting auto-route (attempt " + (attemptIndex + 1) + "/" + maxAttemptsPerStage + ")");
+      console.log("Stage " + stage.id + ": requesting Kilo Auto Free (attempt " + (attemptIndex + 1) + "/" + maxAttemptsPerStage + ")");
       const response = await apiRequest("/v1/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          model: "auto",
+          model: selected[0].id,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: stage.prompt(stageContext) },
@@ -358,8 +352,8 @@ async function runStage(stage) {
         stageId: stage.id,
         label: stage.label,
         status: "success",
-        modelId: "auto",
-        modelName: "FreeLLMAPI Auto Router (keyless chain)",
+        modelId: selected[0].id,
+        modelName: selected[0].name ?? "Kilo Auto Free (anonymous)",
         routedVia,
         routedPlatform,
         usage: attempt.usage,
@@ -369,7 +363,7 @@ async function runStage(stage) {
     } catch (error) {
       attempt.error = error.message;
       attempts.push(attempt);
-      console.log("Stage " + stage.id + " auto-route attempt failed: " + error.message);
+      console.log("Stage " + stage.id + " Kilo Auto Free attempt failed: " + error.message);
     }
   }
 
@@ -378,11 +372,11 @@ async function runStage(stage) {
     label: stage.label,
     status: "failed",
     attempts,
-    error: "FreeLLMAPI auto-routing could not complete this stage after two attempts on the approved keyless chain.",
+    error: "The explicit Kilo Auto Free route could not complete this stage after two attempts.",
   };
 }
 
-console.log("Starting five-stage small-task pipeline. Each stage uses FreeLLMAPI auto-routing and a maximum of two attempts.");
+console.log("Starting five-stage small-task pipeline. Each stage uses Kilo Auto Free (anonymous) with a maximum of two attempts.");
 const stagePrerequisites = {
   research_brief: [],
   narration: ["research_brief"],
@@ -482,7 +476,7 @@ const lines = [
   "- **Generated:** " + report.generatedAt,
   "- **Topic:** " + topic,
   "- **Pipeline:** " + report.pipelineMode,
-  "- **Routing:** FreeLLMAPI auto (not pinned to a possibly stale model ID)",
+  "- **Routing:** Kilo Auto Free (`kilo-auto/free`), explicitly declared for anonymous access",
   "- **Ready model count:** " + candidates.length,
   "- **Candidate models:** " + selected.length,
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
@@ -491,7 +485,7 @@ const lines = [
   "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
-  "> Each specialist task uses model `auto`, allowing FreeLLMAPI to fail over across the active keyless provider chain instead of pinning a stale model ID.",
+  "> Each specialist task uses the documented Kilo Auto Free alias `kilo-auto/free`; Kilo selects an available anonymous upstream model. This is a single-provider fallback baseline, not cross-provider routing.",
   "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
   "| Stage | Status | Model | Route | Tokens | Attempts |",
