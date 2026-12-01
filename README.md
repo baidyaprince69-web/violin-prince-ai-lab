@@ -29,7 +29,7 @@ A manually triggered GitHub Actions workflow:
 1. Starts a temporary FreeLLMAPI Docker container on a GitHub-hosted Ubuntu runner.
 2. Configures only the three anonymous keyless providers listed above.
 3. Fetches Kilo's public live model catalogue without authentication, selects up to four text models marked free with exactly zero input/output prices, adds the `kilo-auto/free` route, and declares those IDs as user-owned rows. This avoids relying on stale individual IDs in FreeLLMAPI's monthly snapshot.
-4. Runs five small specialist tasks (topic brief, narration, two scene batches, and review), rotating the starting model across the current free-model pool and trying a different free model if a stage fails.
+4. Runs five small specialist tasks (topic brief, narration, two scene batches, and review), rotating the starting model across the current free-model pool and trying a different free model if a stage fails. FreeLLMAPI may expose unified canonical slugs in `/v1/models`, so the evaluator tests the exact bootstrap-allowlisted provider IDs directly instead of requiring those IDs to appear verbatim in the unified listing; each response must still report an approved keyless upstream route.
 5. Rejects results whose reported route is not one of the approved keyless providers.
 6. Scores returned JSON for basic structure, narration length, scene count, and timing.
 7. Uploads a Markdown and JSON comparison report as a workflow artifact.
