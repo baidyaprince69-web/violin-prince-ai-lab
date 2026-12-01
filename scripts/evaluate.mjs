@@ -525,7 +525,7 @@ const lines = [
   "- **Pipeline:** " + report.pipelineMode,
   "- **Routing:** FreeLLMAPI Auto router (`model=auto`) across the enabled anonymous keyless provider pool",
   "- **Zero-priced model candidates:** " + selected.length,
-  "- **Bootstrap-verified Kilo candidates:** " + selected.map(model => requestModelId).join(", "),
+  "- **Bootstrap-verified Kilo candidates:** " + selected.map(model => model.id).join(", "),
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
   "- **Total reported tokens:** " + totalTokens,
   "- **Cost mode:** " + report.costPolicy.mode + " (" + report.costPolicy.allowedPlatforms.join(", ") + ")",
