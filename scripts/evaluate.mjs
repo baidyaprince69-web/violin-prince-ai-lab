@@ -286,14 +286,14 @@ const stages = [
         ...(context.research_brief.facts_to_verify ?? []),
         ...(context.narration.facts_to_verify ?? []),
       ];
-      return "TASK 5 OF 5 — QUALITY REVIEW ONLY; DO NOT REWRITE OR APPROVE FOR PRODUCTION\\n" +
+      return "TASK 5 OF 5 — QUALITY REVIEW ONLY; DO NOT REWRITE OR APPROVE FOR PRODUCTION\n" +
         "Review this compact plan: " + JSON.stringify({
           topic,
           key_idea: context.research_brief.key_idea,
           narration: context.narration.narration,
           facts_to_verify: [...new Set(factsToCheck)].slice(0, 5),
           scenes: compactScenes,
-        }) + "\\n\\n" +
+        }) + "\n\n" +
         "Check narration-to-visual alignment, continuity, total timing, and factual claims that still need independent source verification. You have NOT browsed or fact-checked externally. " +
         "Return exactly one concise JSON object with these keys: narration_visual_alignment (one specific sentence), continuity_summary (one specific sentence), timing_summary (one specific sentence), issues (array of concise strings; may be empty), continuity_notes (one or two specific strings), facts_to_verify (at least one unresolved claim), suggested_fixes (array of concise strings; may be empty only when there are no issues). " +
         "Keep the whole response under 180 words. Use only details supported by the supplied plan. Do not invent sources or claim that a claim is verified. No production approval.";
