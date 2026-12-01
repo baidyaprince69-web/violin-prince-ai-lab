@@ -334,9 +334,16 @@ async function runStage(stage, stageIndex) {
   const attemptLimit = maxAttemptsPerStage;
 
   for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
+    const previousAttempt = attempts.at(-1);
+    const attemptMaxTokens = previousAttempt?.finishReason === "length"
+      ? Math.min(stage.maxTokens * 2, 2_600)
+      : stage.maxTokens;
+
     if (attemptIndex > 0) {
       console.log(
-        "Stage " + stage.id + ": retrying the Auto router after the previous attempt failed."
+        previousAttempt?.finishReason === "length"
+          ? "Stage " + stage.id + ": retrying the Auto router once with an expanded max_tokens budget (" + attemptMaxTokens + ")."
+          : "Stage " + stage.id + ": retrying the Auto router after the previous attempt failed."
       );
       await new Promise(resolve => setTimeout(resolve, 1_000));
     }
@@ -346,6 +353,7 @@ async function runStage(stage, stageIndex) {
       modelName: "FreeLLMAPI Auto Router",
       status: "failed",
       attemptNumber: attemptIndex + 1,
+      maxTokens: attemptMaxTokens,
     };
 
     try {
@@ -362,7 +370,7 @@ async function runStage(stage, stageIndex) {
             { role: "system", content: systemPrompt },
             { role: "user", content: stage.prompt(stageContext) },
           ],
-          max_tokens: stage.maxTokens,
+          max_tokens: attemptMaxTokens,
           temperature: 0.2,
         }),
         signal: AbortSignal.timeout(75_000),
