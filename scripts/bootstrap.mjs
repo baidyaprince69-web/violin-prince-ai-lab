@@ -10,7 +10,7 @@ const keylessProviders = [
 const allowedPlatforms = keylessProviders.map(provider => provider.platform);
 const KILO_GATEWAY_MODELS_URL =
   process.env.KILO_GATEWAY_MODELS_URL ?? "https://api.kilo.ai/api/gateway/models";
-const MAX_DIRECT_FREE_MODELS = 4;
+const MAX_DIRECT_FREE_MODELS = 5;
 
 const runnerTemp = process.env.RUNNER_TEMP;
 if (!runnerTemp) {

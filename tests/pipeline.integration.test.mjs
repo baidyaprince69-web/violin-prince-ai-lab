@@ -371,7 +371,7 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts.length, 2);
   assert.equal(narrationStage.attempts[0].status, "failed");
   assert.equal(narrationStage.attempts[1].status, "success");
-  assert.equal(narrationStage.attempts[0].modelId, "auto");
+  assert.equal(narrationStage.attempts[0].modelId, "vendor/model-beta:free");
   assert.equal(narrationStage.attempts[1].modelId, "auto");
   assert.ok(result.report.stageResults.every(stage =>
     stage.attempts.every(attempt =>
@@ -387,9 +387,20 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[0].routedPlatform, undefined);
   assert.equal(narrationStage.attempts[1].routedPlatform, "kilo");
   assert.deepEqual(result.requestedModels, [
-    "auto", "auto", "auto", "auto", "auto", "auto"
+    "vendor/model-alpha:free", "vendor/model-beta:free",
+    "auto", "auto", "auto", "auto"
   ]);
-  assert.deepEqual(result.report.requestedModels, ["auto"]);
+  assert.deepEqual(result.report.requestedModels, [
+    "vendor/model-alpha:free", "vendor/model-beta:free", "auto"
+  ]);
+  assert.deepEqual(
+    result.report.specialistModelAssignments.map(item => item.preferredModelId),
+    ["vendor/model-alpha:free", "vendor/model-beta:free", "auto", "auto", "auto"]
+  );
+  assert.equal(
+    new Set(result.report.specialistModelAssignments.filter(item => item.usesDedicatedModel).map(item => item.preferredModelId)).size,
+    2
+  );
   assert.deepEqual(result.report.candidateModelIds, MOCK_KILO_MODEL_IDS);
   assert.deepEqual(result.report.costPolicy.allowedKiloModels, MOCK_KILO_MODEL_IDS);
 
@@ -426,9 +437,9 @@ test("topic brief rejects schema-placeholder text and retries through Auto", asy
   const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
   assert.equal(researchStage.status, "failed");
   assert.equal(researchStage.attempts.length, 2);
-  assert.equal(researchStage.attempts[0].modelId, "auto");
+  assert.equal(researchStage.attempts[0].modelId, "vendor/model-alpha:free");
   assert.equal(researchStage.attempts[1].modelId, "auto");
-  assert.deepEqual(result.requestedModels, ["auto", "auto"]);
+  assert.deepEqual(result.requestedModels, ["vendor/model-alpha:free", "auto"]);
   assert.ok(researchStage.attempts.every(attempt =>
     attempt.error.includes("template placeholder")
   ));
@@ -447,7 +458,7 @@ test("topic brief retries truncated output once with a larger token budget throu
   assert.equal(researchStage.attempts[0].maxTokens, 900);
   assert.equal(researchStage.attempts[1].maxTokens, 1800);
   assert.equal(researchStage.attempts[1].status, "success");
-  assert.deepEqual(result.requestedModels.slice(0, 2), ["auto", "auto"]);
+  assert.deepEqual(result.requestedModels.slice(0, 2), ["vendor/model-alpha:free", "auto"]);
   assert.deepEqual(
     result.requestedTokenBudgets.filter(item => item.stageNumber === 1).map(item => item.maxTokens),
     [900, 1800]
