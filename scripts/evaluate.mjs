@@ -152,8 +152,7 @@ while (Date.now() <= discoveryDeadline) {
   // monthly catalog's older individual model rows, this provider-level alias
   // lets Kilo choose a currently available anonymous model upstream.
   const keylessRoute = catalog.find(model =>
-    model && model.id === requiredModelId && model.available === true &&
-    model.execution_status === "ready"
+    model && model.id === requiredModelId && model.available === true
   );
   selected = keylessRoute ? [keylessRoute] : [];
   if (selected.length > 0) break;
@@ -184,6 +183,12 @@ const catalogDiagnostics = {
   executionStatusCounts: statusCounts,
   discoveryAttempts: discoveryAttempt,
   waitedAtMostSeconds: 180,
+  readyModelSummaries: candidates.map(model => ({
+    id: model.id,
+    name: model.name ?? null,
+    owned_by: model.owned_by ?? null,
+    execution_status: model.execution_status ?? null,
+  })),
 };
 
 console.log(`Found ${candidates.length} ready catalog model(s); using the explicit ${requiredModelId} anonymous route.`);
@@ -302,6 +307,15 @@ const maxAttemptsPerStage = 2;
 async function runStage(stage) {
   const model = selected[0];
   const attempts = [];
+  if (!model) {
+    return {
+      stageId: stage.id,
+      label: stage.label,
+      status: "failed",
+      attempts,
+      error: "Required keyless model " + requiredModelId + " is not available in FreeLLMAPI's model catalog.",
+    };
+  }
 
   for (let attemptIndex = 0; attemptIndex < maxAttemptsPerStage; attemptIndex += 1) {
     if (attemptIndex > 0) {
@@ -310,8 +324,8 @@ async function runStage(stage) {
     }
 
     const attempt = {
-      modelId: selected[0].id,
-      modelName: selected[0].name ?? "Kilo Auto Free (anonymous)",
+      modelId: model.id,
+      modelName: model.name ?? "Kilo Auto Free (anonymous)",
       status: "failed",
       attemptNumber: attemptIndex + 1,
     };
@@ -322,7 +336,7 @@ async function runStage(stage) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          model: selected[0].id,
+          model: model.id,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: stage.prompt(stageContext) },
@@ -352,8 +366,8 @@ async function runStage(stage) {
         stageId: stage.id,
         label: stage.label,
         status: "success",
-        modelId: selected[0].id,
-        modelName: selected[0].name ?? "Kilo Auto Free (anonymous)",
+        modelId: model.id,
+        modelName: model.name ?? "Kilo Auto Free (anonymous)",
         routedVia,
         routedPlatform,
         usage: attempt.usage,
@@ -451,6 +465,7 @@ const report = {
   topic,
   pipelineMode: "five-stage-small-task",
   requestedModels: selected.map(model => model.id),
+  requiredRouteModelId: requiredModelId,
   readyModelCount: candidates.length,
   catalogDiagnostics,
   stageResults: pipelineResults,
