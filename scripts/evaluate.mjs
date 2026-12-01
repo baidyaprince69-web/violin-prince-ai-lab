@@ -180,9 +180,9 @@ try {
 const catalogDiagnostics = {
   ...listingDiagnostics,
   declaredKiloModelIds,
-  candidateModelIds: selected.map(model => requestModelId),
+  candidateModelIds: selected.map(model => model.id),
   candidateModelSummaries: selected.map(model => ({
-    id: requestModelId,
+    id: model.id,
     source: model.selectionSource,
   })),
   routeVerification: "Each candidate is accepted only when its chat response reports an approved keyless upstream platform.",
@@ -497,7 +497,7 @@ const report = {
   requestedModels: [requestModelId],
   requiredRouteModelId: requiredModelId,
   candidateModelCount: selected.length,
-  candidateModelIds: selected.map(model => requestModelId),
+  candidateModelIds: selected.map(model => model.id),
   catalogDiagnostics,
   stageResults: pipelineResults,
   assembledOutput,
