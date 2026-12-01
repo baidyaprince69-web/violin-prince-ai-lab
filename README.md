@@ -67,13 +67,15 @@ The score is a structural heuristic, not proof that musical/scientific claims ar
 
 ## What is evaluated
 
-The evaluator uses a five-stage small-task pipeline. It does not ask every model to generate the complete video plan.
+The evaluator uses a five-stage specialist pipeline. It does not ask one model to generate the complete video plan.
 
-1. **Topic brief:** one model identifies the focused idea, a maximum of two candidate claims, an analogy, and claims requiring verification.
-2. **Narration:** another model turns the brief into a 38–56-word voiceover with a hook.
-3. **Opening scenes:** a specialist creates scenes 1–2, five seconds each.
-4. **Closing scenes:** a specialist continues the visual action with scenes 3–4, five seconds each.
-5. **Quality review:** a final model checks continuity, timing, and claims that still need source verification.
+1. **Topic researcher:** identifies the focused idea, up to two candidate claims, a visual analogy, and claims requiring verification.
+2. **Scriptwriter:** turns the brief into a 38–56-word voiceover with a strong hook.
+3. **Opening scene director:** plans scenes 1–2, five seconds each, with visible motion, camera, lighting, and transitions.
+4. **Closing scene director:** continues the same visual story in scenes 3–4, five seconds each.
+5. **Quality reviewer:** checks continuity, timing, narration/visual consistency, and claims that still need source verification.
+
+**Important model distinction:** these are five separate specialist AI requests, but the current version sends each request through FreeLLMAPI's `auto` router. The router may select the same model repeatedly or different models/providers as availability changes; it does not yet guarantee five different models or fixed model assignments for each role. The next model-orchestration upgrade should use the live, verified free model pool to introduce deliberate role-based diversity, while retaining fallbacks and the zero-cost route guard.
 
 Each task starts with a bounded output-token budget (900, 850, 1,300, 1,300, and 750 tokens respectively), with a low sampling temperature. If a provider explicitly reports `finish_reason=length`, the evaluator retries that stage once through the same Auto router with a larger budget (up to 2,600 tokens); it does not blindly increase tokens for unrelated errors. Validators reject placeholder or obviously incomplete content. Every stage requests FreeLLMAPI's virtual `auto` model, allowing its router to try other enabled anonymous provider/model routes after rate limits or failures. The response's `X-Routed-Via` header is checked against the approved keyless provider allowlist, and `X-Fallback-Trail` is saved when present so failed hops are visible in the report. At bootstrap, the lab also reads Kilo's unauthenticated live catalogue and imports up to four text models whose catalogue flag is `isFree=true` and whose input and output prices are both exactly zero, plus `kilo-auto/free`. The workflow assembles the four scenes locally and checks that the final plan is 20 seconds long and includes observable motion directions.
 
