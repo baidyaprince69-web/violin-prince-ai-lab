@@ -41,6 +41,29 @@ async function fetchLiveKiloFreeModels() {
     isExplicitlyZero(model?.pricing?.prompt) &&
     isExplicitlyZero(model?.pricing?.completion);
 
+  // Prefer models whose live Kilo metadata explicitly exposes a mode with
+  // reasoning disabled. Fall back to low-effort only where that exact control
+  // is declared; never assume every model understands reasoning_effort.
+  const reasoningControlFor = model => {
+    const params = Array.isArray(model?.supported_parameters)
+      ? model.supported_parameters : [];
+    const variants = model?.opencode?.variants ?? {};
+    const disabledVariant = ["none", "instant"].find(name =>
+      params.includes("reasoning") &&
+      variants[name]?.reasoning?.enabled === false
+    );
+    if (disabledVariant) {
+      return { type: "disabled", variant: disabledVariant };
+    }
+    if (
+      params.includes("reasoning_effort") &&
+      variants.low?.reasoning?.enabled === true
+    ) {
+      return { type: "low", variant: "low" };
+    }
+    return null;
+  };
+
   const directFreeModels = models
     .filter(model => {
       const id = model?.id;
@@ -64,6 +87,14 @@ async function fetchLiveKiloFreeModels() {
         supportsTokenLimit;
     })
     .sort((a, b) => {
+      const rank = model => {
+        const control = reasoningControlFor(model);
+        if (control?.type === "disabled") return 0;
+        if (control?.type === "low") return 1;
+        return 2;
+      };
+      const controlRank = rank(a) - rank(b);
+      if (controlRank !== 0) return controlRank;
       const aPreferred = Number.isFinite(Number(a.preferredIndex))
         ? Number(a.preferredIndex) : Number.MAX_SAFE_INTEGER;
       const bPreferred = Number.isFinite(Number(b.preferredIndex))
@@ -143,6 +174,12 @@ fs.writeFileSync(runtimePath, JSON.stringify({
     personalProviderKeysIncluded: false,
     allowedPlatforms,
     allowedKiloModels,
+    reasoningDisabledModelIds: selected
+      .filter(model => reasoningControlFor(model)?.type === "disabled")
+      .map(model => model.id),
+    reasoningLowEffortModelIds: selected
+      .filter(model => reasoningControlFor(model)?.type === "low")
+      .map(model => model.id),
   },
 }), { mode: 0o600 });
 
