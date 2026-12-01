@@ -124,68 +124,64 @@ function scoreOutput(value) {
 
 const systemPrompt = "You are one specialist in a small multi-model production pipeline for Violin Prince. Complete ONLY the assigned subtask. Return exactly one JSON object and no markdown. Be original. Do not imitate any creator or reproduce copyrighted text or lyrics. Do not invent sources or claim that you searched the web. Distinguish plausible explanations from verified facts, and list claims needing external verification. Keep output concise and usable by the next specialist.";
 
-// FreeLLMAPI's monthly snapshot may not contain today's Kilo free models.
-// The bootstrap declares exact model IDs from Kilo's live zero-priced catalog;
-// use only those IDs and never broaden selection to paid or unverified rows.
-const discoveryDeadline = Date.now() + 180_000;
-let discoveryAttempt = 0;
-let catalog = [];
-let selected = [];
+// FreeLLMAPI unifies provider-specific model rows into canonical display slugs
+// in GET /v1/models. That listing is not a reliable exact-ID inventory for the
+// Kilo rows we just declared. Use only bootstrap's live, explicitly zero-priced
+// IDs; the actual chat response must still prove it was served by Kilo.
+const selected = declaredKiloModelIds.map(id => ({
+  id,
+  name: id,
+  selectionSource: "bootstrap-live-zero-price-catalog",
+}));
 
-while (Date.now() <= discoveryDeadline) {
-  discoveryAttempt += 1;
+let catalog = [];
+let listingDiagnostics = {
+  totalEntries: 0,
+  exactListedDeclaredModelIds: [],
+  unlistedDeclaredModelIds: [...declaredKiloModelIds],
+  executionStatusCounts: {},
+  listingError: null,
+};
+
+try {
   const catalogResponse = await apiRequest("/v1/models");
   catalog = Array.isArray(catalogResponse.data?.data) ? catalogResponse.data.data : [];
-
-  const availableById = new Map(
-    catalog
-      .filter(model =>
-        model &&
-        declaredKiloModelSet.has(model.id) &&
-        model.available === true
-      )
-      .map(model => [model.id, model])
-  );
-  selected = declaredKiloModelIds
-    .map(id => availableById.get(id))
-    .filter(Boolean);
-
-  if (selected.length > 0) break;
-
-  const statusCounts = catalog.reduce((counts, model) => {
+  const listedIds = new Set(catalog.map(model => model?.id).filter(id => typeof id === "string"));
+  const executionStatusCounts = catalog.reduce((counts, model) => {
     const status = String(model?.execution_status ?? "router-or-unclassified");
     counts[status] = (counts[status] ?? 0) + 1;
     return counts;
   }, {});
-  console.log(
-    "Declared Kilo free models not ready yet (attempt " + discoveryAttempt + "): " +
-    catalog.length + " total gateway entries; statuses " + JSON.stringify(statusCounts) + "."
-  );
-
-  const remaining = discoveryDeadline - Date.now();
-  if (remaining <= 0) break;
-  await new Promise(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+  listingDiagnostics = {
+    totalEntries: catalog.length,
+    exactListedDeclaredModelIds: declaredKiloModelIds.filter(id => listedIds.has(id)),
+    unlistedDeclaredModelIds: declaredKiloModelIds.filter(id => !listedIds.has(id)),
+    executionStatusCounts,
+    listingError: null,
+  };
+} catch (error) {
+  listingDiagnostics = {
+    ...listingDiagnostics,
+    listingError: error.message,
+  };
 }
 
-const availableModelIds = new Set(selected.map(model => model.id));
 const catalogDiagnostics = {
-  totalEntries: catalog.length,
-  discoveryAttempts: discoveryAttempt,
-  waitedAtMostSeconds: 180,
+  ...listingDiagnostics,
   declaredKiloModelIds,
-  availableDeclaredModelIds: declaredKiloModelIds.filter(id => availableModelIds.has(id)),
-  missingDeclaredModelIds: declaredKiloModelIds.filter(id => !availableModelIds.has(id)),
-  readyModelSummaries: selected.map(model => ({
+  candidateModelIds: selected.map(model => model.id),
+  candidateModelSummaries: selected.map(model => ({
     id: model.id,
-    name: model.name ?? model.id,
-    owned_by: model.owned_by ?? null,
-    execution_status: model.execution_status ?? null,
+    source: model.selectionSource,
   })),
+  routeVerification: "Each candidate is accepted only when its chat response reports an approved keyless upstream platform.",
 };
 
 console.log(
-  "Found " + selected.length + "/" + declaredKiloModelIds.length +
-  " declared anonymous Kilo free model(s): " + selected.map(model => model.id).join(", ")
+  "Testing " + selected.length + " bootstrap-verified zero-priced Kilo model candidate(s). " +
+  "Exact IDs visible in FreeLLMAPI's unified /v1/models listing: " +
+  listingDiagnostics.exactListedDeclaredModelIds.length + "/" + selected.length +
+  "; actual responses must pass the Kilo route guard."
 );
 
 const stages = [
@@ -395,7 +391,7 @@ async function runStage(stage, stageIndex) {
 
 console.log(
   "Starting five-stage specialist pipeline across " + selected.length +
-  " live keyless Kilo free model(s), with at most two distinct model attempts per stage."
+  " bootstrap-verified Kilo free-model candidate(s), with at most two distinct model attempts per stage."
 );
 const stagePrerequisites = {
   research_brief: [],
@@ -472,7 +468,7 @@ const report = {
   pipelineMode: "five-stage-small-task",
   requestedModels: selected.map(model => model.id),
   requiredRouteModelId: requiredModelId,
-  readyModelCount: selected.length,
+  candidateModelCount: selected.length,
   catalogDiagnostics,
   stageResults: pipelineResults,
   assembledOutput,
@@ -499,7 +495,7 @@ const lines = [
   "- **Topic:** " + topic,
   "- **Pipeline:** " + report.pipelineMode,
   "- **Routing:** rotating live Kilo free-model pool; Auto Free (`kilo-auto/free`) is retained as a dynamic route",
-  "- **Ready model count:** " + selected.length,
+  "- **Zero-priced model candidates:** " + selected.length,
   "- **Candidate models:** " + selected.map(model => model.id).join(", "),
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
   "- **Total reported tokens:** " + totalTokens,
@@ -507,7 +503,7 @@ const lines = [
   "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
-  "> Each specialist task starts on a different live Kilo model where enough free rows are available; on failure it tries another declared zero-priced model. The Auto Free alias remains in the pool as a dynamic route.",
+  "> Each specialist task starts on a different bootstrap-verified zero-priced Kilo model; on failure it tries another declared candidate. FreeLLMAPI may show canonical slugs in /v1/models, so actual response-route attribution—not exact listing IDs—decides acceptance.",
   "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
   "| Stage | Status | Model | Route | Tokens | Attempts |",
