@@ -41,7 +41,7 @@ Your personal computer does not need to be on. The gateway exists only during th
 
 Before contacting any provider, the workflow runs a local mock-gateway test suite. These tests make no external AI requests and verify:
 - all five small tasks can be assembled into a four-scene, 20-second output;
-- a failed provider attempt can fall back to another mock model;
+- a failed auto-route request can be retried through the keyless router;
 - partial stage outputs remain in the report when a later stage fails;
 - a valid response attributed to an unapproved provider route is rejected by the keyless-only guard.
 
