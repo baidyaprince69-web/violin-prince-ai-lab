@@ -92,7 +92,7 @@ function scoreOutput(value) {
   const durationTotal = durations.every(Number.isFinite)
     ? durations.reduce((sum, n) => sum + n, 0)
     : NaN;
-  const requiredFields = ["visual", "camera", "lighting", "transition"];
+  const requiredFields = ["visual", "motion", "camera", "lighting", "transition"];
   const completeScenes = scenes.filter(scene =>
     requiredFields.every(key =>
       typeof scene?.[key] === "string" && scene[key].trim().length > 0
@@ -117,29 +117,7 @@ function scoreOutput(value) {
   };
 }
 
-const systemPrompt = `You are an assistant for Violin Prince, an educational violin and music channel. Create original material. Do not quote or imitate copyrighted scripts, song lyrics, or another creator's wording. Be musically and scientifically careful; do not invent studies, citations, or factual certainty. If a factual detail needs external verification, list it in facts_to_verify.
-
-Return ONLY one valid JSON object with this exact structure:
-{
-  "title": "short working title",
-  "hook": "opening hook",
-  "narration": "spoken narration suitable for 20 to 24 seconds, target 38 to 56 words",
-  "scenes": [
-    {
-      "duration_seconds": 5,
-      "visual": "specific cinematic visual description",
-      "camera": "camera movement or framing",
-      "lighting": "lighting direction and quality",
-      "transition": "transition into the next shot"
-    }
-  ],
-  "facts_to_verify": ["claim that should be checked before publication"]
-}
-Use 3 to 5 scenes whose durations add up to 20 to 24 seconds. The visual plan must be achievable as motion graphics or a carefully directed 2.5D animation; do not assume an AI can automatically produce a perfect human performer. Avoid generic slideshow directions. Do not approve the result for production or publishing.`;
-
-const userPrompt = `Create a Violin Prince Short about this topic: ${topic}
-
-The goal is an original, engaging educational video with a strong first-three-second hook. Explain one focused idea clearly. Give scene directions that show observable motion and visual progression, not just a list of static images. Keep the narration natural to speak aloud.`;
+const systemPrompt = "You are one specialist in a small multi-model production pipeline for Violin Prince. Complete ONLY the assigned subtask. Return exactly one JSON object and no markdown. Be original. Do not imitate any creator or reproduce copyrighted text or lyrics. Do not invent sources or claim that you searched the web. Distinguish plausible explanations from verified facts, and list claims needing external verification. Keep output concise and usable by the next specialist.";
 
 // FreeLLMAPI starts accepting HTTP requests before its delayed initial
 // catalog sync runs. Do not treat an early empty model list as a real failure:
@@ -229,142 +207,371 @@ const catalogDiagnostics = {
 
 console.log(`Found ${candidates.length} ready model(s); evaluating up to ${selected.length} model(s), including fallbacks.`);
 
-const results = [];
+const stages = [
+  {
+    id: "research_brief",
+    label: "Topic brief",
+    maxTokens: 420,
+    prompt: () =>
+      "TASK 1 OF 5 — TOPIC BRIEF\n" +
+      "Topic: " + topic + "\n\n" +
+      "Identify one focused, explainable idea for a 20-second educational violin Short. Return JSON with: " +
+      '{"key_idea":"one sentence","candidate_claims":["short claim 1","short claim 2"],"analogy":"one visual analogy","facts_to_verify":["claim needing source verification"]}.\n' +
+      "Keep to two candidate claims maximum. Do not fabricate citations, studies, or exact measurements. This is a planning brief, not verified research.",
+    validate: value => {
+      if (!value || typeof value.key_idea !== "string" || !value.key_idea.trim()) throw new Error("Research brief is missing key_idea.");
+      if (!Array.isArray(value.candidate_claims) || value.candidate_claims.length < 1 || value.candidate_claims.length > 2) throw new Error("Research brief must contain one or two candidate_claims.");
+      if (!Array.isArray(value.facts_to_verify)) throw new Error("Research brief must include facts_to_verify.");
+    },
+  },
+  {
+    id: "narration",
+    label: "Narration",
+    maxTokens: 430,
+    prompt: context =>
+      "TASK 2 OF 5 — WRITE ONLY THE VOICEOVER\n" +
+      "Topic: " + topic + "\n" +
+      "Topic brief: " + JSON.stringify(context.research_brief) + "\n\n" +
+      "Write one natural 20–24-second narration of 38–56 spoken words with a strong first-three-second hook. Use only the focused idea. Be clear and conversational. Do not add unsupported technical claims. Return JSON: " +
+      '{"title":"short title","hook":"opening hook","narration":"38 to 56 spoken words","facts_to_verify":["unverified claims used"]}.\n' +
+      "Do not write scene directions in this task.",
+    validate: value => {
+      if (!value || typeof value.title !== "string" || typeof value.hook !== "string" || typeof value.narration !== "string") throw new Error("Narration JSON is missing title, hook, or narration.");
+      const words = value.narration.trim().split(/\s+/).filter(Boolean).length;
+      if (words < 30 || words > 65) throw new Error("Narration must contain 30–65 words; received " + words + ".");
+      if (!Array.isArray(value.facts_to_verify)) throw new Error("Narration must include facts_to_verify.");
+    },
+  },
+  {
+    id: "scenes_1_2",
+    label: "Scenes 1–2",
+    maxTokens: 650,
+    prompt: context =>
+      "TASK 3 OF 5 — DIRECT ONLY SCENES 1 AND 2\n" +
+      "Topic: " + topic + "\n" +
+      "Brief: " + JSON.stringify(context.research_brief) + "\n" +
+      "Narration: " + context.narration.narration + "\n\n" +
+      "Design exactly two connected 5-second scenes for the opening half. Show visible, continuous motion in each scene (not a static image or slideshow). Keep the visuals feasible as motion graphics or carefully directed 2.5D animation. Include one clear subject, action, camera movement, lighting, and a transition. Return JSON: " +
+      '{"scenes":[{"scene_number":1,"duration_seconds":5,"visual":"...","motion":"observable action over time","camera":"...","lighting":"...","transition":"..."} ,{"scene_number":2,"duration_seconds":5,"visual":"...","motion":"...","camera":"...","lighting":"...","transition":"..."}]}.\n' +
+      "The two durations must total 10 seconds. Avoid requiring accurate human hand anatomy unless essential.",
+    validate: value => validateScenePair(value, 1),
+  },
+  {
+    id: "scenes_3_4",
+    label: "Scenes 3–4",
+    maxTokens: 650,
+    prompt: context =>
+      "TASK 4 OF 5 — DIRECT ONLY SCENES 3 AND 4\n" +
+      "Topic: " + topic + "\n" +
+      "Narration: " + context.narration.narration + "\n" +
+      "Opening scenes: " + JSON.stringify(context.scenes_1_2.scenes) + "\n\n" +
+      "Continue the visual story from scene 2. Do not restart the same visual. Design exactly two connected 5-second scenes that complete the explanation and land the ending. Preserve visual continuity, motion direction, palette and subject identity. Return the same JSON schema with scene_number 3 and 4. Each scene needs visual, observable motion, camera, lighting, transition. Total duration for these two scenes must be 10 seconds.",
+    validate: value => validateScenePair(value, 3),
+  },
+  {
+    id: "quality_review",
+    label: "Continuity and fact review",
+    maxTokens: 380,
+    prompt: context =>
+      "TASK 5 OF 5 — REVIEW, DO NOT REWRITE\n" +
+      "Topic: " + topic + "\n" +
+      "Research brief: " + JSON.stringify(context.research_brief) + "\n" +
+      "Narration: " + JSON.stringify(context.narration) + "\n" +
+      "Four-scene plan: " + JSON.stringify(context.scenes_1_2.scenes.concat(context.scenes_3_4.scenes)) + "\n\n" +
+      "Check only narration/visual consistency, continuity between scenes, timing, and factual claims that need source verification. Do not claim external fact-checking. Do not approve for production. Return JSON: " +
+      '{"issues":["specific issue or empty"],"continuity_notes":["short note"],"facts_to_verify":["claim that needs external verification"],"suggested_fixes":["small actionable fix"]}.\n' +
+      "Keep each list short. Use empty arrays when none.",
+    validate: value => {
+      if (!value || !Array.isArray(value.issues) || !Array.isArray(value.continuity_notes) ||
+          !Array.isArray(value.facts_to_verify) || !Array.isArray(value.suggested_fixes)) {
+        throw new Error("Review JSON must include issues, continuity_notes, facts_to_verify, and suggested_fixes arrays.");
+      }
+    },
+  },
+];
 
-for (const [attemptIndex, model] of selected.entries()) {
-  console.log(`Attempt ${attemptIndex + 1}/${selected.length}: ${model.id}`);
-  const result = {
-    modelId: model.id,
-    modelName: model.name ?? model.id,
-    owner: model.owned_by ?? "unknown",
-    status: "failed",
-  };
-
-  try {
-    const response = await apiRequest("/v1/chat/completions", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: model.id,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        max_tokens: 2400,
-      }),
-    });
-
-    const message = response.data?.choices?.[0]?.message;
-    const text = extractText(message);
-    result.routedVia = response.headers.get("x-routed-via") ?? response.data?.model ?? "not reported";
-    result.routedPlatform = String(result.routedVia).split("/")[0].trim().toLowerCase();
-    if (!allowedKeylessPlatforms.has(result.routedPlatform)) {
-      throw new Error(`Cost guard rejected an unverified upstream route: ${result.routedVia}`);
+function validateScenePair(value, firstSceneNumber) {
+  if (!value || !Array.isArray(value.scenes) || value.scenes.length !== 2) {
+    throw new Error("Each scene task must return exactly two scenes.");
+  }
+  for (let i = 0; i < 2; i += 1) {
+    const scene = value.scenes[i];
+    const expectedNumber = firstSceneNumber + i;
+    const required = ["visual", "motion", "camera", "lighting", "transition"];
+    if (!scene || typeof scene !== "object") throw new Error("Scene " + expectedNumber + " is not an object.");
+    for (const field of required) {
+      if (typeof scene[field] !== "string" || !scene[field].trim()) {
+        throw new Error("Scene " + expectedNumber + " is missing " + field + ".");
+      }
     }
-    result.rawText = text;
-    result.usage = response.data?.usage ?? null;
+    const duration = Number(scene.duration_seconds);
+    if (!Number.isFinite(duration) || duration !== 5) {
+      throw new Error("Scene " + expectedNumber + " must be exactly 5 seconds.");
+    }
+    scene.scene_number = expectedNumber;
+    scene.duration_seconds = duration;
+  }
+}
+
+const pipelineResults = [];
+const pipelineOutputs = {};
+const stageContext = {};
+const maxAttemptsPerStage = 2;
+
+async function runStage(stage, stageIndex) {
+  const primaryIndex = stageIndex % selected.length;
+  const candidateIndexes = [primaryIndex];
+  if (selected.length > 1) candidateIndexes.push((primaryIndex + 1) % selected.length);
+  const attemptedIds = new Set();
+  const attempts = [];
+
+  for (const candidateIndex of candidateIndexes.slice(0, maxAttemptsPerStage)) {
+    const model = selected[candidateIndex];
+    if (!model || attemptedIds.has(model.id)) continue;
+    attemptedIds.add(model.id);
+
+    const attempt = {
+      modelId: model.id,
+      modelName: model.name ?? model.id,
+      status: "failed",
+    };
 
     try {
-      const parsed = parseJsonObject(text);
-      result.structuredOutput = parsed;
-      result.validation = scoreOutput(parsed);
-      result.status = "success";
+      console.log("Stage " + stage.id + ": trying " + model.id);
+      const response = await apiRequest("/v1/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: model.id,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: stage.prompt(stageContext) },
+          ],
+          max_tokens: stage.maxTokens,
+        }),
+        signal: AbortSignal.timeout(75_000),
+      });
+
+      const responseText = extractText(response.data?.choices?.[0]?.message);
+      const routedVia = response.headers.get("x-routed-via") ?? response.data?.model ?? "not reported";
+      const routedPlatform = String(routedVia).split("/")[0].trim().toLowerCase();
+      attempt.routedVia = routedVia;
+      attempt.routedPlatform = routedPlatform;
+      attempt.usage = response.data?.usage ?? null;
+
+      if (!allowedKeylessPlatforms.has(routedPlatform)) {
+        throw new Error("Cost guard rejected an unverified upstream route: " + routedVia);
+      }
+
+      const parsed = parseJsonObject(responseText);
+      stage.validate(parsed);
+      attempt.status = "success";
+      attempt.output = parsed;
+      attempts.push(attempt);
+      return {
+        stageId: stage.id,
+        label: stage.label,
+        status: "success",
+        modelId: model.id,
+        modelName: model.name ?? model.id,
+        routedVia,
+        routedPlatform,
+        usage: attempt.usage,
+        attempts,
+        output: parsed,
+      };
     } catch (error) {
-      result.validation = { score: 0, validJson: false, error: error.message };
-      result.status = "invalid_output";
+      attempt.error = error.message;
+      attempts.push(attempt);
+      console.log("Stage " + stage.id + " attempt failed: " + model.id + " — " + error.message);
     }
-  } catch (error) {
-    result.error = error.message;
   }
 
-  results.push(result);
-  console.log(`Attempt ${attemptIndex + 1}/${selected.length} ${result.status}: ${result.modelId} (score ${result.validation?.score ?? "n/a"})`);
+  return {
+    stageId: stage.id,
+    label: stage.label,
+    status: "failed",
+    attempts,
+    error: "No model completed this stage with valid JSON on an approved keyless route.",
+  };
+}
+
+console.log("Starting five-stage small-task pipeline. Each stage has a short prompt and a 2-model maximum.");
+const stagePrerequisites = {
+  research_brief: [],
+  narration: ["research_brief"],
+  scenes_1_2: ["research_brief", "narration"],
+  scenes_3_4: ["research_brief", "narration", "scenes_1_2"],
+  quality_review: ["research_brief", "narration", "scenes_1_2", "scenes_3_4"],
+};
+
+for (let stageIndex = 0; stageIndex < stages.length; stageIndex += 1) {
+  const stage = stages[stageIndex];
+  const missing = stagePrerequisites[stage.id].filter(id => !pipelineOutputs[id]);
+  if (missing.length) {
+    pipelineResults.push({
+      stageId: stage.id,
+      label: stage.label,
+      status: "skipped",
+      error: "Prerequisite stage unavailable: " + missing.join(", "),
+      attempts: [],
+    });
+    console.log("Stage " + stage.id + " skipped because prerequisites are missing.");
+    continue;
+  }
+
+  const result = await runStage(stage, stageIndex);
+  pipelineResults.push(result);
+  if (result.status === "success") {
+    pipelineOutputs[stage.id] = result.output;
+    stageContext[stage.id] = result.output;
+  }
+}
+
+function asFactStrings(values) {
+  if (!Array.isArray(values)) return [];
+  return values.map(value => {
+    if (typeof value === "string") return value.trim();
+    if (value && typeof value.claim === "string") return value.claim.trim();
+    return JSON.stringify(value);
+  }).filter(Boolean);
+}
+
+let assembledOutput = null;
+let finalValidation = null;
+const requiredStagesSucceeded = ["research_brief", "narration", "scenes_1_2", "scenes_3_4"]
+  .every(id => Boolean(pipelineOutputs[id]));
+
+if (requiredStagesSucceeded) {
+  const research = pipelineOutputs.research_brief;
+  const narration = pipelineOutputs.narration;
+  const scenes = pipelineOutputs.scenes_1_2.scenes.concat(pipelineOutputs.scenes_3_4.scenes);
+  const review = pipelineOutputs.quality_review ?? null;
+  const factsToVerify = [
+    ...asFactStrings(research.facts_to_verify),
+    ...asFactStrings(narration.facts_to_verify),
+    ...asFactStrings(review?.facts_to_verify),
+  ];
+  assembledOutput = {
+    title: narration.title,
+    hook: narration.hook,
+    narration: narration.narration,
+    scenes,
+    facts_to_verify: [...new Set(factsToVerify)],
+    research_brief: research,
+    quality_review: review,
+    production_approval: false,
+  };
+  finalValidation = scoreOutput(assembledOutput);
+  finalValidation.motionFieldsComplete = scenes.every(scene => typeof scene.motion === "string" && scene.motion.trim());
 }
 
 const report = {
   generatedAt: new Date().toISOString(),
   topic,
+  pipelineMode: "five-stage-small-task",
   requestedModels: selected.map(model => model.id),
   readyModelCount: candidates.length,
   catalogDiagnostics,
-  results,
+  stageResults: pipelineResults,
+  assembledOutput,
+  finalValidation,
   costPolicy: {
     mode: "keyless-only",
     allowedPlatforms: [...allowedKeylessPlatforms],
     personalProviderKeysIncluded: false,
     note: "Only anonymous keyless upstreams are configured; responses from unapproved or unreported routes are rejected.",
   },
-  note: "Heuristic format score only. It does not verify factual accuracy, artistic quality, animation, or production readiness.",
+  note: "This is a text and scene-planning pipeline only. The structural score does not verify factual accuracy, artistic quality, animation, rendering, or production readiness.",
 };
 
 fs.writeFileSync(outputJson, JSON.stringify(report, null, 2), "utf8");
 
+const totalTokens = pipelineResults.reduce((sum, stage) =>
+  sum + (stage.attempts ?? []).reduce((attemptSum, attempt) =>
+    attemptSum + Number(attempt.usage?.total_tokens ?? 0), 0), 0);
 const lines = [
-  "# Violin Prince AI Lab — model evaluation",
+  "# Violin Prince AI Lab — five-stage small-task pipeline",
   "",
-  `- **Generated:** ${report.generatedAt}`,
-  `- **Topic:** ${topic}`,
-  `- **Ready model count:** ${candidates.length}`,
-  `- **Models tested:** ${results.length}`,
-  `- **Catalog entries:** ${catalogDiagnostics.totalEntries} (${catalogDiagnostics.modelEntries} model rows)`,
-  `- **Discovery attempts:** ${catalogDiagnostics.discoveryAttempts}`,
-  `- **Execution statuses:** ${JSON.stringify(catalogDiagnostics.executionStatusCounts)}`,
-  `- **Cost mode:** ${report.costPolicy.mode} (${report.costPolicy.allowedPlatforms.join(", ")})`,
-  `- **Personal provider API keys included:** ${report.costPolicy.personalProviderKeysIncluded ? "yes" : "no"}`,
+  "- **Generated:** " + report.generatedAt,
+  "- **Topic:** " + topic,
+  "- **Pipeline:** " + report.pipelineMode,
+  "- **Ready model count:** " + candidates.length,
+  "- **Candidate models:** " + selected.length,
+  "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
+  "- **Total reported tokens:** " + totalTokens,
+  "- **Cost mode:** " + report.costPolicy.mode + " (" + report.costPolicy.allowedPlatforms.join(", ") + ")",
+  "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
-  "> Scores are structural heuristics, not a measure of factual correctness or final creative quality. Review all claims and outputs before any production use.",
+  "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
-  "| Model | Owner | Status | Format score / 100 | Words | Scenes | Duration | Tokens |",
-  "|---|---|---|---:|---:|---:|---:|---:|",
-  ...results.map(item =>
-    `| ${String(item.modelName).replaceAll("|", "/")} | ${String(item.owner).replaceAll("|", "/")} | ${item.status} | ${item.validation?.score ?? "—"} | ${item.validation?.narrationWords ?? "—"} | ${item.validation?.sceneCount ?? "—"} | ${item.validation?.sceneDurationSeconds ?? "—"}s | ${item.usage?.total_tokens ?? "—"} |`
-  ),
+  "| Stage | Status | Model | Route | Tokens | Attempts |",
+  "|---|---|---|---|---:|---:|",
+  ...pipelineResults.map(stage => {
+    const used = stage.attempts ?? [];
+    const successful = used.find(attempt => attempt.status === "success");
+    const tokens = used.reduce((sum, attempt) => sum + Number(attempt.usage?.total_tokens ?? 0), 0);
+    return "| " + stage.label + " | " + stage.status + " | " +
+      (successful?.modelId ?? "—") + " | " + (successful?.routedVia ?? "—") +
+      " | " + tokens + " | " + used.length + " |";
+  }),
   "",
 ];
 
-for (const [index, item] of results.entries()) {
-  lines.push(`## ${index + 1}. ${item.modelName}`, "");
-  lines.push(`- **Model ID:** ${item.modelId}`);
-  lines.push(`- **Routed via:** ${item.routedVia ?? "not reported"}`);
-  if (item.error) lines.push(`- **Error:** ${item.error}`);
-  if (item.validation?.error) lines.push(`- **Validation:** ${item.validation.error}`);
+if (assembledOutput) {
+  lines.push("## Final narration", "", assembledOutput.narration, "");
+  lines.push("## Four-scene plan", "");
+  for (const scene of assembledOutput.scenes) {
+    lines.push("### Scene " + scene.scene_number + " — " + scene.duration_seconds + " seconds", "");
+    lines.push("- **Visual:** " + scene.visual);
+    lines.push("- **Motion:** " + scene.motion);
+    lines.push("- **Camera:** " + scene.camera);
+    lines.push("- **Lighting:** " + scene.lighting);
+    lines.push("- **Transition:** " + scene.transition, "");
+  }
+  lines.push("## Facts to verify before publication", "");
+  if (assembledOutput.facts_to_verify.length) {
+    for (const fact of assembledOutput.facts_to_verify) lines.push("- " + fact);
+  } else {
+    lines.push("- No claims were listed by the models; independently verify all factual claims.");
+  }
+  lines.push("");
+  lines.push("## Structural validation", "");
+  lines.push("- **Format score:** " + finalValidation.score + "/100");
+  lines.push("- **Narration words:** " + finalValidation.narrationWords);
+  lines.push("- **Scene count:** " + finalValidation.sceneCount);
+  lines.push("- **Total duration:** " + finalValidation.sceneDurationSeconds + " seconds");
+  lines.push("- **Motion fields complete:** " + finalValidation.motionFieldsComplete);
+  lines.push("- **Quality review:** " + (assembledOutput.quality_review ? "completed" : "unavailable"), "");
+}
 
-  if (item.structuredOutput) {
-    lines.push("", "### Narration", "", item.structuredOutput.narration ?? "(missing)", "");
-    lines.push("### Scene plan", "", "```json", JSON.stringify(item.structuredOutput.scenes ?? [], null, 2), "```", "");
-    lines.push("### Facts to verify", "");
-    const claims = Array.isArray(item.structuredOutput.facts_to_verify)
-      ? item.structuredOutput.facts_to_verify
-      : [];
-    if (claims.length) {
-      for (const claim of claims) lines.push(`- ${String(claim)}`);
-    } else {
-      lines.push("- None listed by the model.");
-    }
-  } else if (item.rawText) {
-    lines.push("", "### Raw model response", "", "```text", item.rawText.slice(0, 12_000), "```");
+for (const stage of pipelineResults.filter(item => item.status !== "success")) {
+  lines.push("## Stage issue: " + stage.label, "", stage.error ?? "Stage did not complete.");
+  for (const attempt of stage.attempts ?? []) {
+    lines.push("- " + attempt.modelId + ": " + (attempt.error ?? attempt.status));
   }
   lines.push("");
 }
 
 lines.push(
-  "## Interpretation",
+  "## Important limits",
   "",
-  "The score checks JSON validity, narration length, scene count, total duration, required scene fields, and presence of a hook. It does not judge originality, factual accuracy, cinematic quality, real 2.5D motion, character anatomy, hand/bow articulation, or production approval.",
+  "This pipeline creates text, narration, and a four-scene direction plan. It does not generate images, animate the character, render a video, approve production assets, or publish to YouTube.",
   "",
-  "A lower score is a format signal, not proof that a model is generally poor. Compare the actual narration and scene plans before choosing a model.",
+  "The reviewer checks only internal consistency. It does not independently verify scientific facts or consult external sources.",
   "",
+  "A successful structure score is not approval for production or publication.",
+  ""
 );
 
 fs.writeFileSync(outputMarkdown, lines.join("\n"), "utf8");
 
-if (selected.length === 0) {
-  throw new Error(
-    "No provider models became ready within 180 seconds. The diagnostic report was written; inspect catalogDiagnostics and verify the upstream catalog/provider availability."
-  );
+if (!assembledOutput) {
+  throw new Error("The pipeline could not complete all four required content stages. The partial report was written.");
 }
-
-if (results.every(item => item.status !== "success")) {
-  throw new Error("All model calls failed or returned invalid JSON. The report was still written for diagnosis.");
+if (!finalValidation.motionFieldsComplete || finalValidation.sceneCount !== 4 ||
+    finalValidation.sceneDurationSeconds !== 20) {
+  throw new Error("The assembled output failed final structure checks. The report was written.");
 }
+console.log("Pipeline completed: four scenes, 20 seconds, " + finalValidation.narrationWords + " narration words.");
