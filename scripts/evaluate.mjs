@@ -30,9 +30,6 @@ if (
   throw new Error("Zero-cost safeguard is not active; refusing to send model requests.");
 }
 
-// Keep the comparison bounded while allowing two fallback candidates after the first three.
-const MAX_MODEL_ATTEMPTS = 5;
-const staleModelIds = new Set(["compound"]);
 
 async function apiRequest(route, options = {}) {
   const response = await fetch(`${baseUrl}${route}`, {
