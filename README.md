@@ -29,7 +29,7 @@ A manually triggered GitHub Actions workflow:
 1. Starts a temporary FreeLLMAPI Docker container on a GitHub-hosted Ubuntu runner.
 2. Configures only the three anonymous keyless providers listed above.
 3. Discovers models currently marked ready by the router.
-4. Sends the same 20–24-second violin-video writing and scene-planning task to up to five models, with fallback candidates when earlier models fail.
+4. Runs five small specialist tasks (topic brief, narration, two scene batches, and review) with at most one fallback per stage.
 5. Rejects results whose reported route is not one of the approved keyless providers.
 6. Scores returned JSON for basic structure, narration length, scene count, and timing.
 7. Uploads a Markdown and JSON comparison report as a workflow artifact.
@@ -58,14 +58,19 @@ The score is a structural heuristic, not proof that musical/scientific claims ar
 
 ## What is evaluated
 
-Each model receives the same prompt to return a 20–24-second narration and a cinematic scene plan as JSON. The evaluator checks:
+The evaluator uses a five-stage small-task pipeline. It does not ask every model to generate the complete video plan.
 
-- narration length (target 38–56 words);
-- 3–5 scenes;
-- total scene timing of 20–24 seconds;
-- required visual, camera, lighting, and transition fields.
+1. **Topic brief:** one model identifies the focused idea, a maximum of two candidate claims, an analogy, and claims requiring verification.
+2. **Narration:** another model turns the brief into a 38–56-word voiceover with a hook.
+3. **Opening scenes:** a specialist creates scenes 1–2, five seconds each.
+4. **Closing scenes:** a specialist continues the visual action with scenes 3–4, five seconds each.
+5. **Quality review:** a final model checks continuity, timing, and claims that still need source verification.
 
-It does **not** assess visual quality, animate a character, render a video, approve production assets, or publish to YouTube.
+Each task uses a small output-token budget (420, 430, 650, 650, and 380 tokens respectively). Each stage has at most one fallback model attempt. The workflow assembles the four scenes locally and checks that the final plan is 20 seconds long and includes observable motion directions.
+
+The quality reviewer does not browse the web or independently verify facts. All factual claims listed in the report still require external checking.
+
+It does **not** generate images, animate a character, render a video, approve production assets, or publish to YouTube.
 
 ## Important limitations
 
