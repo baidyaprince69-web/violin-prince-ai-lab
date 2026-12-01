@@ -302,6 +302,21 @@ const stages = [
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         throw new Error("Quality review must be a JSON object.");
       }
+      const allowedReviewFields = new Set([
+        "narration_visual_alignment",
+        "continuity_summary",
+        "timing_summary",
+        "issues",
+        "continuity_notes",
+        "facts_to_verify",
+        "suggested_fixes",
+      ]);
+      const unsupportedReviewFields = Object.keys(value).filter(field => !allowedReviewFields.has(field));
+      if (unsupportedReviewFields.length > 0) {
+        throw new Error(
+          "Quality review contains unsupported fields: " + unsupportedReviewFields.join(", ") + "."
+        );
+      }
       requireMeaningfulString(value.narration_visual_alignment, "Quality review narration_visual_alignment", 24);
       requireMeaningfulString(value.continuity_summary, "Quality review continuity_summary", 24);
       requireMeaningfulString(value.timing_summary, "Quality review timing_summary", 16);
