@@ -58,7 +58,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failBothClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const server = createServer(async (request, response) => {
@@ -99,7 +99,14 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
         return;
       }
 
-      const output = responseForStage(stageNumber);
+      const output = returnPlaceholderForTopicBrief && stageNumber === 1
+        ? {
+            key_idea: "one sentence",
+            candidate_claims: ["short claim 1", "short claim 2"],
+            analogy: "one visual analogy",
+            facts_to_verify: ["claim needing source verification"]
+          }
+        : responseForStage(stageNumber);
       response.writeHead(200, {
         "content-type": "application/json",
         "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/mock-model" : "kilo/mock-model"
@@ -345,10 +352,13 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.deepEqual(primaryModels, [
     "vendor/model-alpha:free",
     "vendor/model-beta:free",
-    "kilo-auto/free",
     "vendor/model-alpha:free",
-    "vendor/model-beta:free"
+    "vendor/model-beta:free",
+    "vendor/model-alpha:free"
   ]);
+  assert.ok(result.report.stageResults.every(stage =>
+    stage.attempts.length === 1 || stage.attempts[1].modelId === "kilo-auto/free"
+  ));
 
   assert.equal(result.report.assembledOutput.scenes.length, 4);
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
@@ -374,6 +384,22 @@ test("partial stage outputs remain in the report when a later stage and its fall
   assert.equal(result.report.stageResults.find(stage => stage.stageId === "quality_review").status, "skipped");
 });
 
+
+
+test("topic brief rejects schema-placeholder text and retries with Auto Free", async () => {
+  const result = await runScenario({ returnPlaceholderForTopicBrief: true });
+
+  assert.equal(result.exitCode, 1);
+  const researchStage = result.report.stageResults.find(stage => stage.stageId === "research_brief");
+  assert.equal(researchStage.status, "failed");
+  assert.equal(researchStage.attempts.length, 2);
+  assert.equal(researchStage.attempts[0].modelId, "vendor/model-alpha:free");
+  assert.equal(researchStage.attempts[1].modelId, "kilo-auto/free");
+  assert.ok(researchStage.attempts.every(attempt =>
+    attempt.error.includes("template placeholder")
+  ));
+  assert.equal(result.report.assembledOutput, null);
+});
 
 test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
   const result = await runScenario({ reportUnapprovedRouteForFirstStage: true });
