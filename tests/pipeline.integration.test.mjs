@@ -373,9 +373,12 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(narrationStage.attempts[1].status, "success");
   assert.equal(narrationStage.attempts[0].modelId, "vendor/model-beta:free");
   assert.equal(narrationStage.attempts[1].modelId, "auto");
+  const preferredModelByStage = new Map(
+    result.report.specialistModelAssignments.map(item => [item.stageId, item.preferredModelId])
+  );
   assert.ok(result.report.stageResults.every(stage =>
-    stage.attempts.every(attempt =>
-      attempt.modelId === "auto" &&
+    stage.attempts.every((attempt, index) =>
+      attempt.modelId === (index === 0 ? preferredModelByStage.get(stage.stageId) : "auto") &&
       (attempt.status !== "success" || ["kilo", "ovh", "aihorde"].includes(attempt.routedPlatform))
     )
   ));
