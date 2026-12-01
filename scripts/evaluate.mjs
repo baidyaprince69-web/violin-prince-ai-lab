@@ -453,6 +453,7 @@ async function runStage(stage, stageIndex) {
         attemptNumber: attempts.length + 1,
         candidateNumber: candidateIndex + 1,
         maxTokens: attemptMaxTokens,
+        reasoningEffort: "low",
       };
 
       try {
@@ -472,6 +473,9 @@ async function runStage(stage, stageIndex) {
             ],
             max_tokens: attemptMaxTokens,
             temperature: 0.2,
+            // Ask reasoning-capable upstreams to spend less of the completion
+            // budget on hidden reasoning and reserve tokens for usable JSON.
+            reasoning_effort: "low",
           }),
           signal: AbortSignal.timeout(75_000),
         });
