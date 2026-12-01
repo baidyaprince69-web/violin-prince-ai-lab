@@ -16,6 +16,7 @@ const outputJson = path.join(runnerTemp, "evaluation.json");
 
 const allowedKeylessPlatforms = new Set(["kilo", "ovh", "aihorde"]);
 const requiredModelId = "kilo-auto/free";
+const requestModelId = "auto";
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
 if (!fs.existsSync(runtimePath)) {
   throw new Error("Missing runtime cost-policy file; refusing to run inference.");
@@ -327,22 +328,19 @@ async function runStage(stage, stageIndex) {
     };
   }
 
-  const directModels = selected.filter(model => model.id !== requiredModelId);
-  const autoFreeModel = selected.find(model => model.id === requiredModelId) ?? null;
-  const primaryModel = directModels.length
-    ? directModels[stageIndex % directModels.length]
-    : autoFreeModel;
-  const fallbackModel = autoFreeModel && primaryModel?.id !== autoFreeModel.id
-    ? autoFreeModel
-    : directModels.find(model => model.id !== primaryModel?.id) ?? null;
-  const candidates = [primaryModel, fallbackModel].filter(Boolean);
-  const attemptLimit = Math.min(maxAttemptsPerStage, candidates.length);
+  // Do not pin the request to a provider-specific model ID. The upstream Kilo
+  // catalog may rate-limit one ID while other anonymous routes remain usable.
+  // FreeLLMAPI's virtual "auto" model walks its enabled fallback chain.
+  const attemptLimit = maxAttemptsPerStage;
 
   for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
-    const model = candidates[attemptIndex];
+    const model = {
+      id: requestModelId,
+      name: "FreeLLMAPI Auto Router",
+    };
     if (attemptIndex > 0) {
       console.log(
-        "Stage " + stage.id + ": falling back to a different live free model after the previous model failed."
+        "Stage " + stage.id + ": retrying the Auto router after the previous attempt failed."
       );
       await new Promise(resolve => setTimeout(resolve, 1_000));
     }
@@ -363,7 +361,7 @@ async function runStage(stage, stageIndex) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          model: model.id,
+          model: requestModelId,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: stage.prompt(stageContext) },
@@ -423,8 +421,7 @@ async function runStage(stage, stageIndex) {
 }
 
 console.log(
-  "Starting five-stage specialist pipeline across " + selected.length +
-  " bootstrap-verified Kilo free-model candidate(s); each stage tries a rotated direct model first and Auto Free as its preferred fallback."
+  "Starting five-stage specialist pipeline through FreeLLMAPI model=auto across the enabled anonymous keyless provider pool; Kilo's live zero-priced model IDs are declared at bootstrap."
 );
 const stagePrerequisites = {
   research_brief: [],
@@ -499,9 +496,10 @@ const report = {
   generatedAt: new Date().toISOString(),
   topic,
   pipelineMode: "five-stage-small-task",
-  requestedModels: selected.map(model => model.id),
+  requestedModels: [requestModelId],
   requiredRouteModelId: requiredModelId,
   candidateModelCount: selected.length,
+  candidateModelIds: selected.map(model => model.id),
   catalogDiagnostics,
   stageResults: pipelineResults,
   assembledOutput,
@@ -527,9 +525,9 @@ const lines = [
   "- **Generated:** " + report.generatedAt,
   "- **Topic:** " + topic,
   "- **Pipeline:** " + report.pipelineMode,
-  "- **Routing:** rotating live Kilo free-model pool; Auto Free (`kilo-auto/free`) is retained as a dynamic route",
+  "- **Routing:** FreeLLMAPI Auto router (`model=auto`) across the enabled anonymous keyless provider pool",
   "- **Zero-priced model candidates:** " + selected.length,
-  "- **Candidate models:** " + selected.map(model => model.id).join(", "),
+  "- **Bootstrap-verified Kilo candidates:** " + selected.map(model => model.id).join(", "),
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
   "- **Total reported tokens:** " + totalTokens,
   "- **Cost mode:** " + report.costPolicy.mode + " (" + report.costPolicy.allowedPlatforms.join(", ") + ")",
