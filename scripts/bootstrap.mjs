@@ -2,19 +2,116 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-// Strict zero-personal-billing mode: only providers registered by FreeLLMAPI
-// for anonymous/keyless free access are configured. User API keys are never read.
 const keylessProviders = [
   { platform: "kilo", label: "ai-lab-kilo-anonymous" },
   { platform: "ovh", label: "ai-lab-ovh-anonymous" },
   { platform: "aihorde", label: "ai-lab-aihorde-anonymous" },
 ];
 const allowedPlatforms = keylessProviders.map(provider => provider.platform);
+const KILO_GATEWAY_MODELS_URL =
+  process.env.KILO_GATEWAY_MODELS_URL ?? "https://api.kilo.ai/api/gateway/models";
+const MAX_DIRECT_FREE_MODELS = 4;
 
 const runnerTemp = process.env.RUNNER_TEMP;
 if (!runnerTemp) {
   throw new Error("This script must run inside GitHub Actions.");
 }
+
+async function fetchLiveKiloFreeModels() {
+  const response = await fetch(KILO_GATEWAY_MODELS_URL, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) {
+    throw new Error("Kilo public model catalog returned HTTP " + response.status + ".");
+  }
+
+  const payload = await response.json();
+  const models = Array.isArray(payload?.data) ? payload.data : [];
+  if (models.length === 0) {
+    throw new Error("Kilo public model catalog returned no model rows.");
+  }
+
+  const isVerifiedFree = model =>
+    model?.isFree === true &&
+    Number(model?.pricing?.prompt) === 0 &&
+    Number(model?.pricing?.completion) === 0;
+
+  const directFreeModels = models
+    .filter(model => {
+      const id = model?.id;
+      const inputs = model?.architecture?.input_modalities;
+      const outputs = model?.architecture?.output_modalities;
+      const params = model?.supported_parameters;
+      const supportsTextChat =
+        Array.isArray(inputs) && inputs.includes("text") &&
+        Array.isArray(outputs) && outputs.includes("text");
+      const supportsTokenLimit =
+        !Array.isArray(params) ||
+        params.includes("max_tokens") ||
+        params.includes("max_completion_tokens");
+
+      return typeof id === "string" &&
+        id.length > 0 &&
+        !id.startsWith("~") &&
+        !id.startsWith("kilo-auto/") &&
+        isVerifiedFree(model) &&
+        supportsTextChat &&
+        supportsTokenLimit;
+    })
+    .sort((a, b) => {
+      const aPreferred = Number.isFinite(Number(a.preferredIndex))
+        ? Number(a.preferredIndex) : Number.MAX_SAFE_INTEGER;
+      const bPreferred = Number.isFinite(Number(b.preferredIndex))
+        ? Number(b.preferredIndex) : Number.MAX_SAFE_INTEGER;
+      return aPreferred - bPreferred ||
+        Number(b.created ?? 0) - Number(a.created ?? 0) ||
+        a.id.localeCompare(b.id);
+    })
+    .slice(0, MAX_DIRECT_FREE_MODELS);
+
+  const autoFree = models.find(model =>
+    model?.id === "kilo-auto/free" && isVerifiedFree(model)
+  );
+  if (!autoFree) {
+    throw new Error("Kilo's live catalog does not list the zero-priced kilo-auto/free route.");
+  }
+
+  const chosen = [...directFreeModels, autoFree];
+  const unique = new Map();
+  for (const model of chosen) {
+    if (!unique.has(model.id)) unique.set(model.id, model);
+  }
+  const selected = [...unique.values()];
+
+  return {
+    modelRows: selected.map(model => {
+      const inputs = model.architecture?.input_modalities ?? [];
+      const params = model.supported_parameters ?? [];
+      const contextWindow = Number(
+        model.context_length ?? model.top_provider?.context_length ?? 131072
+      );
+      return {
+        platform: "kilo",
+        modelId: model.id,
+        displayName: model.id === "kilo-auto/free"
+          ? "Kilo Auto Free (dynamic anonymous route)"
+          : (model.name ?? model.id),
+        intelligenceRank: 65,
+        speedRank: 65,
+        contextWindow: Number.isFinite(contextWindow) && contextWindow > 0
+          ? Math.floor(contextWindow) : 131072,
+        supportsVision: Array.isArray(inputs) && inputs.includes("image"),
+        supportsTools: Array.isArray(params) && params.includes("tools"),
+        fallbackEnabled: true,
+      };
+    }),
+    catalogCount: models.length,
+  };
+}
+
+const { modelRows, catalogCount } = await fetchLiveKiloFreeModels();
+const allowedKiloModels = modelRows.map(model => model.modelId);
 
 const adminEmail = "ai-lab@invalid.example";
 const adminPassword = crypto.randomBytes(32).toString("base64url");
@@ -23,24 +120,13 @@ const encryptionKey = crypto.randomBytes(32).toString("hex");
 const config = {
   admin: { email: adminEmail, password: adminPassword },
   keys: keylessProviders,
-  // FreeLLMAPI's free catalog is a monthly snapshot. Declare the current
-  // anonymous Kilo Auto Free alias as a user-owned row so it is available
-  // even when the snapshot contains only retired Kilo model IDs.
-  models: [{
-    platform: "kilo",
-    modelId: "kilo-auto/free",
-    displayName: "Kilo Auto Free (anonymous)",
-    intelligenceRank: 65,
-    speedRank: 65,
-    contextWindow: 262144,
-    fallbackEnabled: true,
-  }],
+  // Declare current Kilo models directly from its public live catalog. This
+  // bypasses FreeLLMAPI's monthly snapshot, which can retain withdrawn IDs.
+  models: modelRows,
   routing: { strategy: "balanced" },
 };
 
 const configPath = path.join(runnerTemp, "freellmapi-config.json");
-// The Docker image drops privileges to the node user, so the bind-mounted
-// config must be readable by that user. RUNNER_TEMP is private to this job.
 fs.writeFileSync(configPath, JSON.stringify(config), { mode: 0o644 });
 
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
@@ -52,11 +138,15 @@ fs.writeFileSync(runtimePath, JSON.stringify({
     mode: "keyless-only",
     personalProviderKeysIncluded: false,
     allowedPlatforms,
+    allowedKiloModels,
   },
 }), { mode: 0o600 });
 
 console.log(`::add-mask::${adminPassword}`);
 console.log(`::add-mask::${encryptionKey}`);
-
-console.log("Zero-cost safeguard active: only three anonymous keyless providers are configured.");
+console.log("Zero-cost safeguard active: only anonymous keyless providers are configured.");
 console.log("Personal Google/Groq/provider API keys are not read or included in the temporary gateway.");
+console.log(
+  "Discovered " + modelRows.length + " zero-priced Kilo text model route(s) from " +
+  catalogCount + " live catalog entries: " + allowedKiloModels.join(", ")
+);
