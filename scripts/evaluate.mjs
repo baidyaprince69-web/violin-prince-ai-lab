@@ -180,9 +180,9 @@ try {
 const catalogDiagnostics = {
   ...listingDiagnostics,
   declaredKiloModelIds,
-  candidateModelIds: selected.map(model => model.id),
+  candidateModelIds: selected.map(model => requestModelId),
   candidateModelSummaries: selected.map(model => ({
-    id: model.id,
+    id: requestModelId,
     source: model.selectionSource,
   })),
   routeVerification: "Each candidate is accepted only when its chat response reports an approved keyless upstream platform.",
@@ -334,10 +334,6 @@ async function runStage(stage, stageIndex) {
   const attemptLimit = maxAttemptsPerStage;
 
   for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
-    const model = {
-      id: requestModelId,
-      name: "FreeLLMAPI Auto Router",
-    };
     if (attemptIndex > 0) {
       console.log(
         "Stage " + stage.id + ": retrying the Auto router after the previous attempt failed."
@@ -346,15 +342,15 @@ async function runStage(stage, stageIndex) {
     }
 
     const attempt = {
-      modelId: model.id,
-      modelName: model.name ?? model.id,
+      modelId: requestModelId,
+      modelName: FreeLLMAPI Auto Router,
       status: "failed",
       attemptNumber: attemptIndex + 1,
     };
 
     try {
       console.log(
-        "Stage " + stage.id + ": requesting " + model.id +
+        "Stage " + stage.id + ": requesting " + requestModelId +
         " (candidate " + (attemptIndex + 1) + "/" + attemptLimit + ")"
       );
       const response = await apiRequest("/v1/chat/completions", {
@@ -381,6 +377,8 @@ async function runStage(stage, stageIndex) {
       attempt.routedVia = routedVia;
       attempt.routedPlatform = routedPlatform;
       attempt.usage = response.data?.usage ?? null;
+      attempt.fallbackAttempts = response.headers.get("x-fallback-attempts") ?? null;
+      attempt.fallbackTrail = response.headers.get("x-fallback-trail") ?? null;
 
       if (!allowedKeylessPlatforms.has(routedPlatform)) {
         throw new Error("Cost guard rejected an unverified upstream route: " + routedVia);
@@ -396,8 +394,8 @@ async function runStage(stage, stageIndex) {
         stageId: stage.id,
         label: stage.label,
         status: "success",
-        modelId: model.id,
-        modelName: model.name ?? model.id,
+        modelId: requestModelId,
+        modelName: FreeLLMAPI Auto Router,
         routedVia,
         routedPlatform,
         usage: attempt.usage,
@@ -407,7 +405,7 @@ async function runStage(stage, stageIndex) {
     } catch (error) {
       attempt.error = error.message;
       attempts.push(attempt);
-      console.log("Stage " + stage.id + " model " + model.id + " failed: " + error.message);
+      console.log("Stage " + stage.id + " model " + requestModelId + " failed: " + error.message);
     }
   }
 
@@ -416,7 +414,7 @@ async function runStage(stage, stageIndex) {
     label: stage.label,
     status: "failed",
     attempts,
-    error: "All attempted live keyless Kilo free models failed for this stage.",
+    error: "Both FreeLLMAPI Auto-router attempts failed for this stage.",
   };
 }
 
@@ -499,7 +497,7 @@ const report = {
   requestedModels: [requestModelId],
   requiredRouteModelId: requiredModelId,
   candidateModelCount: selected.length,
-  candidateModelIds: selected.map(model => model.id),
+  candidateModelIds: selected.map(model => requestModelId),
   catalogDiagnostics,
   stageResults: pipelineResults,
   assembledOutput,
@@ -509,7 +507,7 @@ const report = {
     allowedPlatforms: [...allowedKeylessPlatforms],
     allowedKiloModels: declaredKiloModelIds,
     personalProviderKeysIncluded: false,
-    note: "Only live catalog rows marked free with zero prompt and completion prices are declared; responses from unapproved routes are rejected.",
+    note: "Kilo model rows are declared only from live catalog entries marked free with exactly zero prompt and completion prices. FreeLLMAPI Auto may also route through configured anonymous OVH/AI Horde models. No personal provider keys are included, and responses from unapproved provider routes are rejected.",
   },
   note: "This is a text and scene-planning pipeline only. The structural score does not verify factual accuracy, artistic quality, animation, rendering, or production readiness.",
 };
@@ -527,14 +525,14 @@ const lines = [
   "- **Pipeline:** " + report.pipelineMode,
   "- **Routing:** FreeLLMAPI Auto router (`model=auto`) across the enabled anonymous keyless provider pool",
   "- **Zero-priced model candidates:** " + selected.length,
-  "- **Bootstrap-verified Kilo candidates:** " + selected.map(model => model.id).join(", "),
+  "- **Bootstrap-verified Kilo candidates:** " + selected.map(model => requestModelId).join(", "),
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
   "- **Total reported tokens:** " + totalTokens,
   "- **Cost mode:** " + report.costPolicy.mode + " (" + report.costPolicy.allowedPlatforms.join(", ") + ")",
   "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
-  "> Each specialist task starts on a different bootstrap-verified zero-priced Kilo model; on failure it tries another declared candidate. FreeLLMAPI may show canonical slugs in /v1/models, so actual response-route attribution—not exact listing IDs—decides acceptance.",
+  "> Each specialist task requests model=auto. FreeLLMAPI performs provider/model failover inside each request; the report records the actual X-Routed-Via provider and any fallback trail.",
   "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
   "| Stage | Status | Model | Route | Tokens | Attempts |",
