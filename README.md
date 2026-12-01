@@ -46,7 +46,7 @@ Before contacting any provider, the workflow runs local tests. These tests make 
 - partial stage outputs remain in the report when a later stage fails; an invalid or unavailable quality review also forces a non-zero workflow result and withholds the assembled plan;
 - a valid response attributed to an unapproved provider route is rejected by the keyless-only guard.
 
-A separate `Validate AI Lab changes` workflow runs the same syntax checks and mock-provider regression suite on relevant pushes and pull requests. It does not start FreeLLMAPI, contact Kilo/OVH/AI Horde, read provider secrets, or spend provider credits.
+Pull requests are validated by a local-only job in the existing `Manual FreeLLMAPI model evaluation` workflow; the live gateway job is explicitly skipped for pull-request events. The standalone `Validate AI Lab changes` workflow will run the same syntax checks and mock-provider regression suite on relevant pushes and future pull requests after it is added to the default branch. Neither validation path starts FreeLLMAPI or contacts Kilo/OVH/AI Horde.
 
 
 ## Run the experiment
