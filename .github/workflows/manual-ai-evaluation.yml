@@ -39,6 +39,10 @@ jobs:
           node --check scripts/bootstrap.mjs
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
+          node --check tests/pipeline.integration.test.mjs
+
+      - name: Test pipeline with local mock providers
+        run: node --test tests/pipeline.integration.test.mjs
 
       - name: Create ephemeral gateway configuration
         run: node scripts/bootstrap.mjs
