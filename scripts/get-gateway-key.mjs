@@ -42,6 +42,25 @@ if (
   throw new Error("Gateway config contains an unapproved or keyed provider; refusing to continue.");
 }
 
+const expectedKiloModels = costPolicy.allowedKiloModels;
+const configuredModels = Array.isArray(gatewayConfig.models) ? gatewayConfig.models : [];
+const configuredKiloModels = configuredModels.map(model => model?.modelId);
+if (
+  !Array.isArray(expectedKiloModels) ||
+  expectedKiloModels.length < 1 ||
+  !expectedKiloModels.includes("kilo-auto/free") ||
+  configuredModels.length !== expectedKiloModels.length ||
+  configuredModels.some(model =>
+    model?.platform !== "kilo" ||
+    typeof model.modelId !== "string" ||
+    model.fallbackEnabled !== true
+  ) ||
+  new Set(configuredKiloModels).size !== configuredKiloModels.length ||
+  [...configuredKiloModels].sort().join(",") !== [...expectedKiloModels].sort().join(",")
+) {
+  throw new Error("Gateway model config does not match the verified keyless Kilo free-model allowlist.");
+}
+
 async function requestJson(url, options = {}) {
   const response = await fetch(url, {
     ...options,
