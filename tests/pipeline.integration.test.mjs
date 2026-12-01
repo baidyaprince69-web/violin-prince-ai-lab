@@ -10,6 +10,11 @@ import test from "node:test";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const evaluatorPath = path.join(repoRoot, "scripts", "evaluate.mjs");
 const bootstrapPath = path.join(repoRoot, "scripts", "bootstrap.mjs");
+const MOCK_KILO_MODEL_IDS = [
+  "vendor/model-alpha:free",
+  "vendor/model-beta:free",
+  "kilo-auto/free"
+];
 
 function responseForStage(stageNumber) {
   if (stageNumber === 1) {
@@ -58,22 +63,13 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failBothClo
   const requestedModels = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
-      const models = [
-        {
-          id: "kilo-auto/free",
-          name: "Kilo Auto Free (anonymous)",
-          owned_by: "kilo",
-          available: true,
-          execution_status: "ready"
-        },
-        ...Array.from({ length: 5 }, (_, index) => ({
-          id: "mock-model-" + (index + 1),
-          name: "Mock Model " + (index + 1),
-          owned_by: "mock-owner-" + (index + 1),
-          available: true,
-          execution_status: "ready"
-        }))
-      ];
+      const models = MOCK_KILO_MODEL_IDS.map((id, index) => ({
+        id,
+        name: id === "kilo-auto/free" ? "Kilo Auto Free" : "Mock Free Model " + (index + 1),
+        owned_by: "kilo",
+        available: true,
+        execution_status: "ready"
+      }));
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ data: models }));
       return;
@@ -139,7 +135,8 @@ async function runScenario(options) {
       costPolicy: {
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
-        allowedPlatforms: ["kilo", "ovh", "aihorde"]
+        allowedPlatforms: ["kilo", "ovh", "aihorde"],
+        allowedKiloModels: MOCK_KILO_MODEL_IDS
       }
     }), { mode: 0o600 });
 
@@ -183,10 +180,85 @@ async function runScenario(options) {
 
 async function runBootstrapScenario() {
   const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "vp-bootstrap-test-"));
+  let observedAuthorization;
+  const liveCatalog = [
+    {
+      id: "vendor/model-alpha:free",
+      name: "Alpha Free",
+      created: 20,
+      preferredIndex: 1,
+      isFree: true,
+      pricing: { prompt: "0", completion: "0" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens"],
+      context_length: 32768
+    },
+    {
+      id: "vendor/model-beta:free",
+      name: "Beta Free",
+      created: 30,
+      preferredIndex: 2,
+      isFree: true,
+      pricing: { prompt: "0", completion: "0" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens", "tools"],
+      context_length: 65536
+    },
+    {
+      id: "kilo-auto/free",
+      name: "Auto Free",
+      created: 0,
+      preferredIndex: 3,
+      isFree: true,
+      pricing: { prompt: "0", completion: "0" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens"],
+      context_length: 256000
+    },
+    {
+      id: "vendor/paid-model",
+      name: "Paid Model",
+      isFree: false,
+      pricing: { prompt: "0.000001", completion: "0.000002" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens"]
+    },
+    {
+      id: "vendor/free-but-paid-output",
+      name: "Bad Free Listing",
+      isFree: true,
+      pricing: { prompt: "0", completion: "0.000001" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens"]
+    },
+    {
+      id: "vendor/image-only-free",
+      name: "Image Only",
+      isFree: true,
+      pricing: { prompt: "0", completion: "0" },
+      architecture: { input_modalities: ["image"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens"]
+    }
+  ];
+  const catalogServer = createServer((request, response) => {
+    observedAuthorization = request.headers.authorization;
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ data: liveCatalog }));
+  });
+
   try {
+    await new Promise((resolve, reject) => {
+      catalogServer.once("error", reject);
+      catalogServer.listen(0, "127.0.0.1", resolve);
+    });
+    const address = catalogServer.address();
     const child = spawn(process.execPath, [bootstrapPath], {
       cwd: repoRoot,
-      env: { ...process.env, RUNNER_TEMP: temporaryDirectory },
+      env: {
+        ...process.env,
+        RUNNER_TEMP: temporaryDirectory,
+        KILO_GATEWAY_MODELS_URL: "http://127.0.0.1:" + address.port + "/models"
+      },
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";
@@ -201,13 +273,14 @@ async function runBootstrapScenario() {
     });
     const config = JSON.parse(await readFile(path.join(temporaryDirectory, "freellmapi-config.json"), "utf8"));
     const runtime = JSON.parse(await readFile(path.join(temporaryDirectory, "freellmapi-runtime.json"), "utf8"));
-    return { exitCode, stdout, stderr, config, runtime };
+    return { exitCode, stdout, stderr, config, runtime, observedAuthorization };
   } finally {
+    await new Promise(resolve => catalogServer.close(resolve));
     await rm(temporaryDirectory, { recursive: true, force: true });
   }
 }
 
-test("bootstrap registers Kilo Auto Free while keeping every provider keyless", async () => {
+test("bootstrap imports only live, zero-priced Kilo text models and keeps every provider keyless", async () => {
   const result = await runBootstrapScenario();
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
   assert.deepEqual(
@@ -217,14 +290,24 @@ test("bootstrap registers Kilo Auto Free while keeping every provider keyless", 
   assert.ok(result.config.keys.every(item => !Object.prototype.hasOwnProperty.call(item, "key")));
   assert.deepEqual(
     result.config.models.map(item => ({ platform: item.platform, modelId: item.modelId })),
-    [{ platform: "kilo", modelId: "kilo-auto/free" }]
+    [
+      { platform: "kilo", modelId: "vendor/model-alpha:free" },
+      { platform: "kilo", modelId: "vendor/model-beta:free" },
+      { platform: "kilo", modelId: "kilo-auto/free" }
+    ]
   );
+  assert.deepEqual(result.runtime.costPolicy.allowedKiloModels, [
+    "vendor/model-alpha:free",
+    "vendor/model-beta:free",
+    "kilo-auto/free"
+  ]);
+  assert.equal(result.observedAuthorization, undefined);
   assert.equal(result.runtime.costPolicy.mode, "keyless-only");
   assert.equal(result.runtime.costPolicy.personalProviderKeysIncluded, false);
   assert.deepEqual(result.runtime.costPolicy.allowedPlatforms, ["kilo", "ovh", "aihorde"]);
 });
 
-test("small-task pipeline assembles a complete video plan and uses fallback after a provider failure", async () => {
+test("small-task pipeline rotates across free models and falls back after a model failure", async () => {
   const result = await runScenario({ failFirstNarrationAttempt: true });
 
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
@@ -238,10 +321,21 @@ test("small-task pipeline assembles a complete video plan and uses fallback afte
   assert.equal(narrationStage.attempts.length, 2);
   assert.equal(narrationStage.attempts[0].status, "failed");
   assert.equal(narrationStage.attempts[1].status, "success");
-  assert.ok(narrationStage.attempts.every(attempt => attempt.modelId === "kilo-auto/free"));
-  assert.ok(result.report.stageResults.every(stage => stage.attempts.every(attempt => attempt.modelId === "kilo-auto/free")));
-  assert.ok(result.requestedModels.length > 0);
-  assert.ok(result.requestedModels.every(model => model === "kilo-auto/free"));
+  assert.equal(narrationStage.attempts[0].modelId, "vendor/model-beta:free");
+  assert.equal(narrationStage.attempts[1].modelId, "kilo-auto/free");
+  assert.ok(result.report.stageResults.every(stage =>
+    stage.attempts.every(attempt => result.report.costPolicy.allowedKiloModels.includes(attempt.modelId))
+  ));
+  assert.ok(result.requestedModels.length >= 3);
+  assert.deepEqual(result.report.costPolicy.allowedKiloModels, MOCK_KILO_MODEL_IDS);
+  const primaryModels = result.report.stageResults.map(stage => stage.attempts[0]?.modelId);
+  assert.deepEqual(primaryModels, [
+    "vendor/model-alpha:free",
+    "vendor/model-beta:free",
+    "kilo-auto/free",
+    "vendor/model-alpha:free",
+    "vendor/model-beta:free"
+  ]);
 
   assert.equal(result.report.assembledOutput.scenes.length, 4);
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
