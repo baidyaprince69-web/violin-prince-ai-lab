@@ -185,7 +185,7 @@ const catalogDiagnostics = {
     id: model.id,
     source: model.selectionSource,
   })),
-  routeVerification: "Each candidate is accepted only when its chat response reports an approved keyless upstream platform.",
+  routeVerification: "Each Auto-router response is accepted only when X-Routed-Via reports an approved anonymous keyless provider.",
 };
 
 console.log(
