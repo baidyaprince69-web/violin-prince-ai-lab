@@ -296,7 +296,7 @@ const stages = [
         }) + "\n\n" +
         "Check narration-to-visual alignment, continuity, total timing, and factual claims that still need independent source verification. You have NOT browsed or fact-checked externally. " +
         "Return exactly one concise JSON object with these keys: narration_visual_alignment (one specific sentence), continuity_summary (one specific sentence), timing_summary (one specific sentence), issues (array of concise strings; may be empty), continuity_notes (one or two specific strings), facts_to_verify (at least one unresolved claim), suggested_fixes (array of concise strings; may be empty only when there are no issues). " +
-        "Keep the whole response under 180 words. Use only details supported by the supplied plan. Do not invent sources or claim that a claim is verified. No production approval.";
+        "Keep the whole response under 180 words. Use only details supported by the supplied plan. Do not invent sources or claim that a claim is verified. Return only the seven requested keys; do not add approval, verification, or other metadata fields. No production approval.";
     },
     validate: value => {
       if (!value || typeof value !== "object" || Array.isArray(value)) {
