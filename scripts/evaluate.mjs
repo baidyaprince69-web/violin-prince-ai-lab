@@ -26,10 +26,17 @@ if (
   costPolicy?.mode !== "keyless-only" ||
   costPolicy.personalProviderKeysIncluded !== false ||
   !Array.isArray(costPolicy.allowedPlatforms) ||
-  [...costPolicy.allowedPlatforms].sort().join(",") !== [...allowedKeylessPlatforms].sort().join(",")
+  [...costPolicy.allowedPlatforms].sort().join(",") !== [...allowedKeylessPlatforms].sort().join(",") ||
+  !Array.isArray(costPolicy.allowedKiloModels) ||
+  costPolicy.allowedKiloModels.length < 1 ||
+  !costPolicy.allowedKiloModels.includes(requiredModelId) ||
+  new Set(costPolicy.allowedKiloModels).size !== costPolicy.allowedKiloModels.length ||
+  costPolicy.allowedKiloModels.some(id => typeof id !== "string" || !id.trim())
 ) {
-  throw new Error("Zero-cost safeguard is not active; refusing to send model requests.");
+  throw new Error("Zero-cost safeguard or live Kilo free-model allowlist is invalid; refusing to send model requests.");
 }
+const declaredKiloModelIds = [...costPolicy.allowedKiloModels];
+const declaredKiloModelSet = new Set(declaredKiloModelIds);
 
 
 async function apiRequest(route, options = {}) {
@@ -117,13 +124,12 @@ function scoreOutput(value) {
 
 const systemPrompt = "You are one specialist in a small multi-model production pipeline for Violin Prince. Complete ONLY the assigned subtask. Return exactly one JSON object and no markdown. Be original. Do not imitate any creator or reproduce copyrighted text or lyrics. Do not invent sources or claim that you searched the web. Distinguish plausible explanations from verified facts, and list claims needing external verification. Keep output concise and usable by the next specialist.";
 
-// FreeLLMAPI starts accepting HTTP requests before its delayed initial
-// catalog sync runs. Do not treat an early empty model list as a real failure:
-// wait for the catalog to populate and expose at least one routable model.
+// FreeLLMAPI's monthly snapshot may not contain today's Kilo free models.
+// The bootstrap declares exact model IDs from Kilo's live zero-priced catalog;
+// use only those IDs and never broaden selection to paid or unverified rows.
 const discoveryDeadline = Date.now() + 180_000;
 let discoveryAttempt = 0;
 let catalog = [];
-let candidates = [];
 let selected = [];
 
 while (Date.now() <= discoveryDeadline) {
@@ -131,30 +137,19 @@ while (Date.now() <= discoveryDeadline) {
   const catalogResponse = await apiRequest("/v1/models");
   catalog = Array.isArray(catalogResponse.data?.data) ? catalogResponse.data.data : [];
 
-  const readyRows = catalog.filter(model =>
-    model &&
-    typeof model.id === "string" &&
-    model.id.length > 0 &&
-    model.available === true &&
-    model.execution_status === "ready" &&
-    !["auto", "fusion"].includes(model.id) &&
-    !model.id.startsWith("auto:") &&
-    !model.id.startsWith("claude-")
+  const availableById = new Map(
+    catalog
+      .filter(model =>
+        model &&
+        declaredKiloModelSet.has(model.id) &&
+        model.available === true
+      )
+      .map(model => [model.id, model])
   );
+  selected = declaredKiloModelIds
+    .map(id => availableById.get(id))
+    .filter(Boolean);
 
-  const unique = new Map();
-  for (const model of readyRows) {
-    if (!unique.has(model.id)) unique.set(model.id, model);
-  }
-  candidates = [...unique.values()];
-
-  // Use the explicitly declared Kilo Auto Free alias. Unlike the free
-  // monthly catalog's older individual model rows, this provider-level alias
-  // lets Kilo choose a currently available anonymous model upstream.
-  const keylessRoute = catalog.find(model =>
-    model && model.id === requiredModelId && model.available === true
-  );
-  selected = keylessRoute ? [keylessRoute] : [];
   if (selected.length > 0) break;
 
   const statusCounts = catalog.reduce((counts, model) => {
@@ -163,8 +158,8 @@ while (Date.now() <= discoveryDeadline) {
     return counts;
   }, {});
   console.log(
-    `Model catalog not ready yet (attempt ${discoveryAttempt}): ` +
-    `${catalog.length} total entries; statuses ${JSON.stringify(statusCounts)}.`
+    "Declared Kilo free models not ready yet (attempt " + discoveryAttempt + "): " +
+    catalog.length + " total gateway entries; statuses " + JSON.stringify(statusCounts) + "."
   );
 
   const remaining = discoveryDeadline - Date.now();
@@ -172,26 +167,26 @@ while (Date.now() <= discoveryDeadline) {
   await new Promise(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
 }
 
-const statusCounts = catalog.reduce((counts, model) => {
-  const status = String(model?.execution_status ?? "router-or-unclassified");
-  counts[status] = (counts[status] ?? 0) + 1;
-  return counts;
-}, {});
+const availableModelIds = new Set(selected.map(model => model.id));
 const catalogDiagnostics = {
   totalEntries: catalog.length,
-  modelEntries: catalog.filter(model => typeof model?.execution_status === "string").length,
-  executionStatusCounts: statusCounts,
   discoveryAttempts: discoveryAttempt,
   waitedAtMostSeconds: 180,
-  readyModelSummaries: candidates.map(model => ({
+  declaredKiloModelIds,
+  availableDeclaredModelIds: declaredKiloModelIds.filter(id => availableModelIds.has(id)),
+  missingDeclaredModelIds: declaredKiloModelIds.filter(id => !availableModelIds.has(id)),
+  readyModelSummaries: selected.map(model => ({
     id: model.id,
-    name: model.name ?? null,
+    name: model.name ?? model.id,
     owned_by: model.owned_by ?? null,
     execution_status: model.execution_status ?? null,
   })),
 };
 
-console.log(`Found ${candidates.length} ready catalog model(s); using the explicit ${requiredModelId} anonymous route.`);
+console.log(
+  "Found " + selected.length + "/" + declaredKiloModelIds.length +
+  " declared anonymous Kilo free model(s): " + selected.map(model => model.id).join(", ")
+);
 
 const stages = [
   {
@@ -304,34 +299,42 @@ const pipelineOutputs = {};
 const stageContext = {};
 const maxAttemptsPerStage = 2;
 
-async function runStage(stage) {
-  const model = selected[0];
+async function runStage(stage, stageIndex) {
   const attempts = [];
-  if (!model) {
+  if (selected.length === 0) {
     return {
       stageId: stage.id,
       label: stage.label,
       status: "failed",
       attempts,
-      error: "Required keyless model " + requiredModelId + " is not available in FreeLLMAPI's model catalog.",
+      error: "No declared zero-priced Kilo model is available in FreeLLMAPI's catalog.",
     };
   }
 
-  for (let attemptIndex = 0; attemptIndex < maxAttemptsPerStage; attemptIndex += 1) {
+  const firstModelIndex = stageIndex % selected.length;
+  const attemptLimit = Math.min(maxAttemptsPerStage, selected.length);
+
+  for (let attemptIndex = 0; attemptIndex < attemptLimit; attemptIndex += 1) {
+    const model = selected[(firstModelIndex + attemptIndex) % selected.length];
     if (attemptIndex > 0) {
-      console.log("Stage " + stage.id + ": retrying the Kilo Auto Free route after a short backoff.");
-      await new Promise(resolve => setTimeout(resolve, 2_000));
+      console.log(
+        "Stage " + stage.id + ": falling back to a different live free model after the previous model failed."
+      );
+      await new Promise(resolve => setTimeout(resolve, 1_000));
     }
 
     const attempt = {
       modelId: model.id,
-      modelName: model.name ?? "Kilo Auto Free (anonymous)",
+      modelName: model.name ?? model.id,
       status: "failed",
       attemptNumber: attemptIndex + 1,
     };
 
     try {
-      console.log("Stage " + stage.id + ": requesting Kilo Auto Free (attempt " + (attemptIndex + 1) + "/" + maxAttemptsPerStage + ")");
+      console.log(
+        "Stage " + stage.id + ": requesting " + model.id +
+        " (candidate " + (attemptIndex + 1) + "/" + attemptLimit + ")"
+      );
       const response = await apiRequest("/v1/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -367,7 +370,7 @@ async function runStage(stage) {
         label: stage.label,
         status: "success",
         modelId: model.id,
-        modelName: model.name ?? "Kilo Auto Free (anonymous)",
+        modelName: model.name ?? model.id,
         routedVia,
         routedPlatform,
         usage: attempt.usage,
@@ -377,7 +380,7 @@ async function runStage(stage) {
     } catch (error) {
       attempt.error = error.message;
       attempts.push(attempt);
-      console.log("Stage " + stage.id + " Kilo Auto Free attempt failed: " + error.message);
+      console.log("Stage " + stage.id + " model " + model.id + " failed: " + error.message);
     }
   }
 
@@ -386,11 +389,14 @@ async function runStage(stage) {
     label: stage.label,
     status: "failed",
     attempts,
-    error: "The explicit Kilo Auto Free route could not complete this stage after two attempts.",
+    error: "All attempted live keyless Kilo free models failed for this stage.",
   };
 }
 
-console.log("Starting five-stage small-task pipeline. Each stage uses Kilo Auto Free (anonymous) with a maximum of two attempts.");
+console.log(
+  "Starting five-stage specialist pipeline across " + selected.length +
+  " live keyless Kilo free model(s), with at most two distinct model attempts per stage."
+);
 const stagePrerequisites = {
   research_brief: [],
   narration: ["research_brief"],
@@ -414,7 +420,7 @@ for (let stageIndex = 0; stageIndex < stages.length; stageIndex += 1) {
     continue;
   }
 
-  const result = await runStage(stage);
+  const result = await runStage(stage, stageIndex);
   pipelineResults.push(result);
   if (result.status === "success") {
     pipelineOutputs[stage.id] = result.output;
@@ -466,7 +472,7 @@ const report = {
   pipelineMode: "five-stage-small-task",
   requestedModels: selected.map(model => model.id),
   requiredRouteModelId: requiredModelId,
-  readyModelCount: candidates.length,
+  readyModelCount: selected.length,
   catalogDiagnostics,
   stageResults: pipelineResults,
   assembledOutput,
@@ -474,8 +480,9 @@ const report = {
   costPolicy: {
     mode: "keyless-only",
     allowedPlatforms: [...allowedKeylessPlatforms],
+    allowedKiloModels: declaredKiloModelIds,
     personalProviderKeysIncluded: false,
-    note: "Only anonymous keyless upstreams are configured; responses from unapproved or unreported routes are rejected.",
+    note: "Only live catalog rows marked free with zero prompt and completion prices are declared; responses from unapproved routes are rejected.",
   },
   note: "This is a text and scene-planning pipeline only. The structural score does not verify factual accuracy, artistic quality, animation, rendering, or production readiness.",
 };
@@ -491,16 +498,16 @@ const lines = [
   "- **Generated:** " + report.generatedAt,
   "- **Topic:** " + topic,
   "- **Pipeline:** " + report.pipelineMode,
-  "- **Routing:** Kilo Auto Free (`kilo-auto/free`), explicitly declared for anonymous access",
-  "- **Ready model count:** " + candidates.length,
-  "- **Candidate models:** " + selected.length,
+  "- **Routing:** rotating live Kilo free-model pool; Auto Free (`kilo-auto/free`) is retained as a dynamic route",
+  "- **Ready model count:** " + selected.length,
+  "- **Candidate models:** " + selected.map(model => model.id).join(", "),
   "- **Completed stages:** " + pipelineResults.filter(stage => stage.status === "success").length + "/5",
   "- **Total reported tokens:** " + totalTokens,
   "- **Cost mode:** " + report.costPolicy.mode + " (" + report.costPolicy.allowedPlatforms.join(", ") + ")",
   "- **Personal provider API keys included:** no",
   "",
   "> Cost safeguard: personal provider API keys are excluded; only anonymous keyless providers are configured. Responses without an approved route are rejected.",
-  "> Each specialist task uses the documented Kilo Auto Free alias `kilo-auto/free`; Kilo selects an available anonymous upstream model. This is a single-provider fallback baseline, not cross-provider routing.",
+  "> Each specialist task starts on a different live Kilo model where enough free rows are available; on failure it tries another declared zero-priced model. The Auto Free alias remains in the pool as a dynamic route.",
   "> The pipeline assigns small specialist tasks; it does not ask every model to write the entire video plan.",
   "",
   "| Stage | Status | Model | Route | Tokens | Attempts |",
