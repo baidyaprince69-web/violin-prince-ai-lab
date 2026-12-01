@@ -38,6 +38,22 @@ if (
 }
 const declaredKiloModelIds = [...costPolicy.allowedKiloModels];
 const declaredKiloModelSet = new Set(declaredKiloModelIds);
+const reasoningDisabledModelIds = costPolicy.reasoningDisabledModelIds;
+const reasoningLowEffortModelIds = costPolicy.reasoningLowEffortModelIds;
+if (
+  !Array.isArray(reasoningDisabledModelIds) ||
+  !Array.isArray(reasoningLowEffortModelIds) ||
+  [...reasoningDisabledModelIds, ...reasoningLowEffortModelIds].some(id =>
+    typeof id !== "string" || !declaredKiloModelSet.has(id)
+  ) ||
+  new Set(reasoningDisabledModelIds).size !== reasoningDisabledModelIds.length ||
+  new Set(reasoningLowEffortModelIds).size !== reasoningLowEffortModelIds.length ||
+  reasoningDisabledModelIds.some(id => reasoningLowEffortModelIds.includes(id))
+) {
+  throw new Error("Catalog-declared reasoning controls are invalid; refusing to send model requests.");
+}
+const reasoningDisabledModelSet = new Set(reasoningDisabledModelIds);
+const reasoningLowEffortModelSet = new Set(reasoningLowEffortModelIds);
 
 
 async function apiRequest(route, options = {}) {
@@ -453,7 +469,11 @@ async function runStage(stage, stageIndex) {
         attemptNumber: attempts.length + 1,
         candidateNumber: candidateIndex + 1,
         maxTokens: attemptMaxTokens,
-        reasoningEffort: "low",
+        reasoningControl: reasoningDisabledModelSet.has(requestModelId)
+          ? "disabled"
+          : reasoningLowEffortModelSet.has(requestModelId)
+            ? "low"
+            : "provider-default",
       };
 
       try {
@@ -462,21 +482,25 @@ async function runStage(stage, stageIndex) {
           " (candidate " + (candidateIndex + 1) + "/" + attemptModelIds.length +
           ", call " + attempt.attemptNumber + ")"
         );
+        const requestBody = {
+          model: requestModelId,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: stage.prompt(stageContext) },
+          ],
+          max_tokens: attemptMaxTokens,
+          temperature: 0.2,
+        };
+        if (reasoningDisabledModelSet.has(requestModelId)) {
+          requestBody.reasoning = { enabled: false, effort: "none" };
+        } else if (reasoningLowEffortModelSet.has(requestModelId)) {
+          requestBody.reasoning_effort = "low";
+        }
+
         const response = await apiRequest("/v1/chat/completions", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            model: requestModelId,
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: stage.prompt(stageContext) },
-            ],
-            max_tokens: attemptMaxTokens,
-            temperature: 0.2,
-            // Ask reasoning-capable upstreams to spend less of the completion
-            // budget on hidden reasoning and reserve tokens for usable JSON.
-            reasoning_effort: "low",
-          }),
+          body: JSON.stringify(requestBody),
           signal: AbortSignal.timeout(75_000),
         });
 
