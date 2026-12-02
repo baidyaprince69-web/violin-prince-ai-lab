@@ -543,7 +543,7 @@ test("same-note violin and piano scenes must identify one matching G3 pitch", as
   });
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
   assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
-  assert.match(result.report.assembledOutput.narration.narration, /G3/i);
+  assert.match(result.report.assembledOutput.narration, /G3/i);
   const narrationPrompt = result.requestedPrompts.find(item => item.stageNumber === 2)?.prompt ?? "";
   assert.match(narrationPrompt, /SAME-PITCH ACCURACY/i);
   const scenes = result.report.assembledOutput.scenes.slice(0, 2);
