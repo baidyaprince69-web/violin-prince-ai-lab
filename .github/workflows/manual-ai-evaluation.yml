@@ -82,6 +82,24 @@ jobs:
       - name: Run renderer contract and MP4 integration tests
         run: python -m unittest discover -s tests -p 'test_animation_renderer.py' -v
 
+      - name: Render real AI-directed G3 package fixture
+        run: |
+          mkdir -p "${RUNNER_TEMP}/animation-render"
+          python scripts/render_animation.py \
+            --input fixtures/animation-package-g3-live.json \
+            --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" \
+            --assets-dir "${RUNNER_TEMP}/animation-render/assets" \
+            --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" \
+            --report "${RUNNER_TEMP}/animation-render/render-report.json"
+
+      - name: Upload real-package renderer proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: violin-prince-renderer-pr-proof
+          path: "${RUNNER_TEMP}/animation-render/**"
+          if-no-files-found: error
+          retention-days: 14
+
   evaluate:
     name: Start temporary gateway and compare models
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
