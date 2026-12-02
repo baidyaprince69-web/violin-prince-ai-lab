@@ -418,15 +418,15 @@ test("bootstrap imports only live, zero-priced Kilo text models and keeps every 
     result.config.models.map(item => ({ platform: item.platform, modelId: item.modelId })),
     [
       { platform: "kilo", modelId: "vendor/model-instant:free" },
-      { platform: "kilo", modelId: "vendor/model-alpha:free" },
       { platform: "kilo", modelId: "vendor/model-beta:free" },
+      { platform: "kilo", modelId: "vendor/model-alpha:free" },
       { platform: "kilo", modelId: "kilo-auto/free" }
     ]
   );
   assert.deepEqual(result.runtime.costPolicy.allowedKiloModels, [
     "vendor/model-instant:free",
-    "vendor/model-alpha:free",
     "vendor/model-beta:free",
+    "vendor/model-alpha:free",
     "kilo-auto/free"
   ]);
   assert.deepEqual(result.runtime.costPolicy.reasoningDisabledModelIds, [
