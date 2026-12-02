@@ -97,7 +97,8 @@ async function runScenario({
   failScene1 = false,
   invalidCharacterAsset = false,
   invalidPitchAssets = false,
-  mismatchedSourcePitch = false
+  mismatchedSourcePitch = false,
+  omitNarrationG3 = false
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
   const requests = [];
@@ -178,6 +179,9 @@ async function runScenario({
     const evaluation = sourceEvaluation();
     if (mismatchedSourcePitch) {
       evaluation.assembledOutput.scenes[1].visual = "A piano Middle C/C4 key and strings respond to the hammer strike.";
+    }
+    if (omitNarrationG3) {
+      evaluation.assembledOutput.narration = "A violin and piano can play the same pitch yet sound different because the violin sustains its tone through bowing while the piano string is struck and fades.";
     }
     await writeFile(path.join(temp, "evaluation.json"), JSON.stringify(evaluation));
     await writeFile(path.join(temp, "freellmapi-runtime.json"), JSON.stringify({
@@ -307,6 +311,13 @@ test("Animation Director preserves the completed visual bible and assets if a la
   assert.match(result.markdown, /scene_1 failed/);
 });
 
+
+test("Animation Director rejects same-note source narration that omits G3 before making model calls", async () => {
+  const result = await runScenario({ omitNarrationG3: true });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.requests.length, 0, "narration integrity must fail before any Director calls");
+  assert.match(result.stderr, /narration must explicitly name the shared G3 pitch/i);
+});
 
 test("Animation Director rejects source scenes that compare G3 with piano Middle C", async () => {
   const result = await runScenario({ mismatchedSourcePitch: true });
