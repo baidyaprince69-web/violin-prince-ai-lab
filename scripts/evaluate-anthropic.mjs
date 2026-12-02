@@ -5,7 +5,8 @@ const baseUrl = process.env.FREELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
 const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
 const allowedPlatforms = ["kilo", "ovh", "aihorde"];
 const requestedAlias = "claude-sonnet-4-5";
-const preferredSmokeModel = "nvidia/nemotron-3.5-lightning:free";
+// Reuse the live-verified Super VL model: it returned bounded structured output in the five-stage run.
+const preferredSmokeModel = "nvidia/nemotron-3.5-super-vl:free";
 const outputJson = path.join(runnerTemp, "anthropic-compatibility-report.json");
 const outputMarkdown = path.join(runnerTemp, "anthropic-compatibility-report.md");
 
