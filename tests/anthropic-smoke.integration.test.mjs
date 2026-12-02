@@ -11,7 +11,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const scriptPath = path.join(repoRoot, "scripts", "evaluate-anthropic.mjs");
 
 async function runScenario({
-  routedVia = "kilo/vendor/model-free:free",
+  routedVia = "kilo/nvidia/nemotron-3.5-super-vl:free",
   omitRouteHeader = false,
   stopReason = "end_turn",
   responseText = "A bow continuously transfers energy to the string, sustaining its vibration."
@@ -55,7 +55,7 @@ async function runScenario({
       id: "msg_mock_001",
       type: "message",
       role: "assistant",
-      model: "vendor/model-free:free",
+      model: "nvidia/nemotron-3.5-super-vl:free",
       content: [{ type: "text", text: responseText }],
       stop_reason: stopReason,
       usage: { input_tokens: 24, output_tokens: 16 },
@@ -76,7 +76,7 @@ async function runScenario({
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
         allowedPlatforms: ["kilo", "ovh", "aihorde"],
-        allowedKiloModels: ["vendor/model-free:free", "kilo-auto/free"],
+        allowedKiloModels: ["nvidia/nemotron-3.5-super-vl:free", "kilo-auto/free"],
       },
     }), { mode: 0o600 });
     await writeFile(path.join(temp, "freellmapi-config.json"), JSON.stringify({
@@ -86,7 +86,7 @@ async function runScenario({
         { platform: "aihorde", label: "mock-aihorde" },
       ],
       models: [
-        { platform: "kilo", modelId: "vendor/model-free:free", fallbackEnabled: true },
+        { platform: "kilo", modelId: "nvidia/nemotron-3.5-super-vl:free", fallbackEnabled: true },
         { platform: "kilo", modelId: "kilo-auto/free", fallbackEnabled: true },
       ],
     }), { mode: 0o600 });
@@ -131,7 +131,7 @@ test("Anthropic smoke test pins the Claude-style alias to a verified free model 
   assert.equal(result.observed.login.body.email, "admin@example.invalid");
   assert.equal(result.observed.aliasMap.method, "PUT");
   assert.equal(result.observed.aliasMap.authorization, "Bearer mock-dashboard-token");
-  assert.equal(result.observed.aliasMap.body.sonnet, "vendor/model-free:free");
+  assert.equal(result.observed.aliasMap.body.sonnet, "nvidia/nemotron-3.5-super-vl:free");
   assert.equal(result.observed.messages.method, "POST");
   assert.equal(result.observed.messages.url, "/v1/messages");
   assert.equal(result.observed.messages.apiKey, "freellmapi-mock-key");
@@ -141,9 +141,9 @@ test("Anthropic smoke test pins the Claude-style alias to a verified free model 
   assert.match(result.observed.messages.body.system, /exactly one clear, complete sentence/i);
   assert.equal(result.report.status, "success");
   assert.equal(result.report.aliasMapApplied, true);
-  assert.equal(result.report.aliasRouteTarget, "vendor/model-free:free");
-  assert.equal(result.report.routedVia, "kilo/vendor/model-free:free");
-  assert.equal(result.report.routedModel, "vendor/model-free:free");
+  assert.equal(result.report.aliasRouteTarget, "nvidia/nemotron-3.5-super-vl:free");
+  assert.equal(result.report.routedVia, "kilo/nvidia/nemotron-3.5-super-vl:free");
+  assert.equal(result.report.routedModel, "nvidia/nemotron-3.5-super-vl:free");
   assert.equal(result.report.routedPlatform, "kilo");
   assert.match(result.report.responseText, /transfers energy/i);
 });
