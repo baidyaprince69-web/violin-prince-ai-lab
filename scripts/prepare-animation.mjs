@@ -489,47 +489,166 @@ function shotPrompt(sceneNumber, visualBible, assets) {
   const scene = source.scenes[sceneNumber - 1];
   const startFrame = (sceneNumber - 1) * framesPerShot;
   const endFrame = startFrame + framesPerShot;
-  const review = source.quality_review;
   const sourceFixes = continuityFixes.map(item => ({
     issue: item.source_issue,
     fix: item.implemented_fix,
   }));
   const needsPitchFix = /g3|shared g pitch|g string/i.test(JSON.stringify(sourceFixes));
   const pitchInstruction = needsPitchFix && (sceneNumber === 1 || sceneNumber === 2)
-    ? "CRITICAL CONTINUITY FIX: establish the shared G3 pitch in this early instrument scene. Scene 1 should make the violin's G string / G3 reference visible directly on the string or as floating typography over the image (never a text card). Scene 2 should establish the matching G3 piano key/struck string. This must be clear before Scene 4 refers to G3."
+    ? "SHARED G3 PITCH: explicitly establish the same G3 reference in this scene. Scene 1 identifies the violin G string; Scene 2 identifies the matching piano G3 key. Put the mark directly over the scene, never in a card."
     : needsPitchFix && sceneNumber === 4
-      ? "CONTINUITY LOCK: reuse the exact G3 pitch reference established in Scenes 1 and 2. Do not introduce a new pitch or change the pitch marker."
-      : "";
+      ? "G3 CONTINUITY: reuse exactly the same G3 pitch reference established in Scenes 1 and 2; do not introduce another pitch."
+      : "Preserve the amber violin / cyan piano visual identity.";
+
+  const sharedLook = {
+    visual_style: visualBible.visual_style,
+    palette: visualBible.palette,
+    lighting_language: visualBible.lighting_language,
+    depth_language: visualBible.depth_language,
+    camera_language: visualBible.camera_language,
+    typography_language: visualBible.typography_language,
+  };
+  const assetCandidates = assets.map(asset => ({
+    id: asset.id,
+    kind: asset.kind,
+    name: asset.name,
+    continuity_lock: asset.continuity_lock,
+  }));
+  const sourceScene = {
+    visual: String(scene.visual).slice(0, 220),
+    motion: String(scene.motion).slice(0, 150),
+    camera: String(scene.camera ?? "").slice(0, 90),
+    lighting: String(scene.lighting ?? "").slice(0, 90),
+    transition: String(scene.transition ?? "").slice(0, 90),
+  };
 
   return [
-    "TASK: direct ONLY Scene " + sceneNumber + " of a four-shot 2.5D animation.",
-    "This is one small output, not the full production package. Return one concise JSON object only.",
-    "Exact timeline: 25 fps, start_frame=" + startFrame + ", end_frame_exclusive=" + endFrame +
-      ". The shot lasts exactly five seconds.",
-    "Use only these existing asset IDs: " + JSON.stringify(assets.map(asset => asset.id)) + ". Never invent an asset ID.",
-    "Keep these shared look rules: " + JSON.stringify(visualBible) + ".",
-    "Source narration for alignment: " + source.narration,
-    "Original scene direction: " + JSON.stringify({
-      visual: scene.visual,
-      motion: scene.motion,
-      camera: scene.camera,
-      lighting: scene.lighting,
-      transition: scene.transition,
-    }),
-    "Quality review issues: " + JSON.stringify(review.issues ?? []) +
-      ". Suggested fixes: " + JSON.stringify(review.suggested_fixes ?? []) + ".",
+    "TASK: direct ONLY Scene " + sceneNumber + " of a four-shot cinematic 2.5D animation.",
+    "Return a very compact JSON object. Do not return layer arrays, coordinates, frame numbers, or explanatory prose; the local assembler supplies those deterministically.",
+    "Exact shot timing: 25 fps, frames " + startFrame + " to " + (endFrame - 1) + " inclusive.",
+    "Choose primary_asset_id (the focal object; not an environment) and secondary_asset_id (a different existing asset) from this list only: " + JSON.stringify(assetCandidates) + ".",
+    "Shared look: " + JSON.stringify(sharedLook) + ".",
+    "Source narration: " + source.narration,
+    "This scene: " + JSON.stringify(sourceScene) + ".",
+    "Quality-review continuity: " + JSON.stringify(sourceFixes) + ".",
     pitchInstruction,
-    "Create 2–4 layers. Each layer: asset_id, depth (0–1000), position {x,y} normalized 0–1, scale (0.05–5).",
-    "Create 1–2 motion_beats only. Each has absolute start_frame and end_frame (end-exclusive) fully inside this shot, target_asset_id, concise observable action, easing (linear/ease_in/ease_out/ease_in_out/hold/spring).",
-    "camera_move: numeric from/to objects each containing x,y,z,roll_deg and easing (linear/ease_in/ease_out/ease_in_out).",
-    "Also return framing, lighting, transition, image_prompt, motion_prompt. Keep each prompt focused and no more than 70 words.",
-    "Avoid static-slideshow directions: every shot needs visible continuous animation, layered depth/parallax, and at least one motivated camera or object movement.",
-    "Do not direct synthetic voice, replacement music, or a new presenter. Do not mention a production approval.",
-    "Return exactly these keys: scene_number, framing, layers, motion_beats, camera_move, lighting, transition, image_prompt, motion_prompt.",
+    "Return exactly these keys: scene_number, primary_asset_id, secondary_asset_id, framing, action, camera_move, lighting, transition, image_prompt, motion_prompt, continuity_cue.",
+    "camera_move must be one of: push_in, pull_out, slide_left, slide_right, tilt_up, tilt_down, arc_left, arc_right.",
+    "Keep framing, action, lighting, transition and continuity_cue to one short sentence each. image_prompt max 35 words; motion_prompt max 40 words.",
+    "Describe visible continuous object motion, layered parallax and a motivated camera movement. No slideshow. No cards, panels, replacement presenter, synthetic voice or replacement music.",
     "scene_number must be " + sceneNumber + "."
-  ].filter(Boolean).join("\n");
+  ].join("\n");
 }
 
+function validateCompactShot(value, sceneNumber, assetIds, assets, source) {
+  const label = "Scene " + sceneNumber;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(label + " compact direction must be a JSON object.");
+  }
+  if (Number(value.scene_number) !== sceneNumber) {
+    throw new Error(label + " returned a mismatched scene_number.");
+  }
+  if (!assetIds.has(value.primary_asset_id) || !assetIds.has(value.secondary_asset_id) ||
+      value.primary_asset_id === value.secondary_asset_id) {
+    throw new Error(label + " must choose two different existing asset IDs.");
+  }
+  const primary = assets.find(asset => asset.id === value.primary_asset_id);
+  if (!primary || primary.kind === "environment") {
+    throw new Error(label + " primary_asset_id must identify a focal non-environment asset.");
+  }
+  meaningful(value.framing, label + " framing", 16);
+  meaningful(value.action, label + " action", 16);
+  meaningful(value.lighting, label + " lighting", 16);
+  meaningful(value.transition, label + " transition", 12);
+  meaningful(value.image_prompt, label + " image_prompt", 30);
+  meaningful(value.motion_prompt, label + " motion_prompt", 30);
+  meaningful(value.continuity_cue, label + " continuity_cue", 10);
+  if (!["push_in", "pull_out", "slide_left", "slide_right", "tilt_up", "tilt_down", "arc_left", "arc_right"].includes(value.camera_move)) {
+    throw new Error(label + " camera_move uses an unsupported preset.");
+  }
+
+  const sourceIssueText = JSON.stringify([
+    source.quality_review.issues ?? [],
+    source.quality_review.suggested_fixes ?? [],
+  ]).toLowerCase();
+  if (/g3|shared g pitch|g string/.test(sourceIssueText) &&
+      [1, 2, 4].includes(sceneNumber) &&
+      !/(g3|shared g|g-string|g string|open g)/i.test(JSON.stringify(value))) {
+    throw new Error(label + " must establish or preserve the shared G3 pitch reference.");
+  }
+}
+
+function expandCompactShot(value, sceneNumber, assets) {
+  const startFrame = (sceneNumber - 1) * framesPerShot;
+  const endFrame = startFrame + framesPerShot;
+  const primary = assets.find(asset => asset.id === value.primary_asset_id);
+  const secondary = assets.find(asset => asset.id === value.secondary_asset_id);
+  const environment = assets.find(asset => asset.kind === "environment");
+  const background = environment && environment.id !== primary.id ? environment : secondary;
+  const supporting = secondary.id !== background.id ? secondary : null;
+  const clampDepth = number => Math.max(0, Math.min(1000, Number(number) || 0));
+
+  const layers = [{
+    asset_id: background.id,
+    depth: clampDepth(background.depth_default),
+    position: { x: 0.5, y: 0.5 },
+    scale: 1,
+  }];
+  if (supporting) {
+    layers.push({
+      asset_id: supporting.id,
+      depth: clampDepth(supporting.depth_default),
+      position: { x: 0.48, y: 0.52 },
+      scale: 0.96,
+    });
+  }
+  layers.push({
+    asset_id: primary.id,
+    depth: clampDepth(primary.depth_default),
+    position: { x: 0.52, y: 0.53 },
+    scale: 1.08,
+  });
+
+  const cameraPresets = {
+    push_in:    { from: { x: 0, y: 0, z: 1000, roll_deg: 0 }, to: { x: 0, y: 0, z: 920, roll_deg: 0 } },
+    pull_out:   { from: { x: 0, y: 0, z: 900, roll_deg: 0 }, to: { x: 0, y: 0, z: 1000, roll_deg: 0 } },
+    slide_left: { from: { x: 0.08, y: 0, z: 980, roll_deg: 0 }, to: { x: -0.08, y: 0, z: 980, roll_deg: 0 } },
+    slide_right:{ from: { x: -0.08, y: 0, z: 980, roll_deg: 0 }, to: { x: 0.08, y: 0, z: 980, roll_deg: 0 } },
+    tilt_up:    { from: { x: 0, y: 0.08, z: 980, roll_deg: 0 }, to: { x: 0, y: -0.08, z: 980, roll_deg: 0 } },
+    tilt_down:  { from: { x: 0, y: -0.08, z: 980, roll_deg: 0 }, to: { x: 0, y: 0.08, z: 980, roll_deg: 0 } },
+    arc_left:   { from: { x: 0.04, y: 0, z: 1000, roll_deg: 0.8 }, to: { x: -0.06, y: 0, z: 940, roll_deg: -0.8 } },
+    arc_right:  { from: { x: -0.04, y: 0, z: 1000, roll_deg: -0.8 }, to: { x: 0.06, y: 0, z: 940, roll_deg: 0.8 } },
+  };
+  const camera = cameraPresets[value.camera_move];
+
+  return {
+    scene_number: sceneNumber,
+    framing: value.framing,
+    layers,
+    motion_beats: [
+      {
+        start_frame: startFrame,
+        end_frame: endFrame - 5,
+        target_asset_id: primary.id,
+        action: value.action + " Continuity: " + value.continuity_cue,
+        easing: "ease_in_out",
+      },
+      {
+        start_frame: startFrame + 8,
+        end_frame: endFrame - 1,
+        target_asset_id: background.id,
+        action: "Move subtly opposite the camera to create steady multi-plane parallax.",
+        easing: "linear",
+      },
+    ],
+    camera_move: { ...camera, easing: "ease_in_out" },
+    lighting: value.lighting,
+    transition: value.transition,
+    image_prompt: value.image_prompt,
+    motion_prompt: value.motion_prompt + " Camera preset: " + value.camera_move +
+      ". Continuity: " + value.continuity_cue + ". Maintain stable object identity and layered parallax.",
+  };
+}
 let visualBible = null;
 let assets = null;
 const shots = [];
@@ -551,17 +670,27 @@ try {
     const shotResult = await runSubtask(
       "scene_" + sceneNumber,
       prompt,
-      1300,
-      value => validateShot(value, sceneNumber, assetIds, source),
+      800,
+      value => validateCompactShot(value, sceneNumber, assetIds, assets, source),
       sceneNumber % orderedModels.length
     );
-    shots.push(validateShot(shotResult, sceneNumber, assetIds, source));
+    shots.push(validateShot(expandCompactShot(shotResult, sceneNumber, assets), sceneNumber, assetIds, source));
   }
 } catch (error) {
   report.error = error.message;
   report.completedAt = new Date().toISOString();
+  report.partial = visualBible && assets ? {
+    visual_bible: visualBible,
+    assets,
+    shots,
+    continuity_fixes: continuityFixes,
+    completed_scene_count: shots.length,
+  } : null;
   fs.writeFileSync(outputJson, JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
-  writeMarkdown(null, report);
+  const partialManifest = visualBible && assets
+    ? { visual_bible: visualBible, assets, shots, continuity_fixes: continuityFixes }
+    : null;
+  writeMarkdown(partialManifest, report);
   throw error;
 }
 
