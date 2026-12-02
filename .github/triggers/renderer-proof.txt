@@ -1,1 +1,1 @@
-Renderer proof trigger. Sequence 1: render the saved G3 AI-directed animation package and upload MP4/assets/keyframes/receipt. This path must not call FreeLLMAPI or any model provider.
+Renderer proof trigger. Sequence 2: run the provider-free 20-second G3 animation-package render and upload MP4/assets/keyframes/receipt. Do not call FreeLLMAPI or any model provider.
