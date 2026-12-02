@@ -12,8 +12,10 @@ on:
   push:
     branches:
       - "feat/2p5d-animation-package"
+      - "feat/2p5d-renderer-proof"
     paths:
       - ".github/triggers/live-evaluation.txt"
+      - ".github/triggers/renderer-proof.txt"
   workflow_dispatch:
     inputs:
       topic:
@@ -34,7 +36,7 @@ jobs:
     name: Syntax and local mock-provider tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out lab
         uses: actions/checkout@v4
@@ -43,6 +45,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2
+          python -m pip install --disable-pip-version-check --no-input -r scripts/requirements-render.txt
 
       - name: Check JavaScript syntax
         run: |
@@ -64,9 +77,33 @@ jobs:
       - name: Run 2.5D animation-package regression tests
         run: node --test tests/animation-package.integration.test.mjs
 
+      - name: Check renderer Python syntax
+        run: python -m py_compile scripts/render_animation.py tests/test_animation_renderer.py
+
+      - name: Run renderer contract and MP4 integration tests
+        run: python -m unittest discover -s tests -p 'test_animation_renderer.py' -v
+
+      - name: Render real AI-directed G3 package fixture
+        run: |
+          mkdir -p "${RUNNER_TEMP}/animation-render"
+          python scripts/render_animation.py \
+            --input fixtures/animation-package-g3-live.json \
+            --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" \
+            --assets-dir "${RUNNER_TEMP}/animation-render/assets" \
+            --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" \
+            --report "${RUNNER_TEMP}/animation-render/render-report.json"
+
+      - name: Upload real-package renderer proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: violin-prince-renderer-pr-proof
+          path: "${RUNNER_TEMP}/animation-render/**"
+          if-no-files-found: error
+          retention-days: 14
+
   evaluate:
     name: Start temporary gateway and compare models
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.modified, '.github/triggers/live-evaluation.txt'))
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -81,6 +118,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Validate lab scripts
         run: |
@@ -106,20 +148,21 @@ jobs:
           set -euo pipefail
           IMAGE="ghcr.io/tashfeenahmed/freellmapi:latest"
           pulled=false
-          for attempt in 1 2 3 4; do
-            echo "Pulling FreeLLMAPI image (attempt ${attempt}/4)..."
+          for attempt in 1 2 3 4 5 6 7 8; do
+            echo "Pulling FreeLLMAPI image (attempt ${attempt}/8)..."
             if docker pull "$IMAGE"; then
               pulled=true
               break
             fi
-            if [ "$attempt" -lt 4 ]; then
-              delay=$((attempt * 5))
+            if [ "$attempt" -lt 8 ]; then
+              delay=$((attempt * 10))
+              if [ "$delay" -gt 45 ]; then delay=45; fi
               echo "Registry transfer failed; retrying in ${delay}s."
               sleep "$delay"
             fi
           done
           if [ "$pulled" != true ]; then
-            echo "::error::FreeLLMAPI image pull failed after four attempts."
+            echo "::error::FreeLLMAPI image pull failed after eight bounded attempts."
             exit 1
           fi
           ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
@@ -141,6 +184,22 @@ jobs:
       - name: Create AI-directed 2.5D animation production package
         run: node scripts/prepare-animation.mjs
 
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2
+          python -m pip install --disable-pip-version-check --no-input -r scripts/requirements-render.txt
+
+      - name: Render verified 20-second 2.5D MP4
+        run: |
+          mkdir -p "${RUNNER_TEMP}/animation-render"
+          python scripts/render_animation.py \
+            --input "${RUNNER_TEMP}/animation-package.json" \
+            --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" \
+            --assets-dir "${RUNNER_TEMP}/animation-render/assets" \
+            --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" \
+            --report "${RUNNER_TEMP}/animation-render/render-report.json"
+
       - name: Upload evaluation report
         if: always()
         uses: actions/upload-artifact@v4
@@ -151,6 +210,7 @@ jobs:
             ${{ runner.temp }}/evaluation.json
             ${{ runner.temp }}/animation-package.md
             ${{ runner.temp }}/animation-package.json
+            ${{ runner.temp }}/animation-render/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -163,10 +223,46 @@ jobs:
           rm -f "${RUNNER_TEMP}/freellmapi-runtime.json"
           rm -f "${RUNNER_TEMP}/freellmapi-api-key.txt"
 
+  render-proof:
+    name: Render saved AI-directed package (no provider calls)
+    if: github.event_name == 'push' && contains(github.event.head_commit.modified, '.github/triggers/renderer-proof.txt')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out renderer branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2
+          python -m pip install --disable-pip-version-check --no-input -r scripts/requirements-render.txt
+
+      - name: Run renderer contract and MP4 tests
+        run: python -m unittest discover -s tests -p 'test_animation_renderer.py' -v
+
+      - name: Render real AI-directed G3 package fixture
+        run: |
+          mkdir -p "${RUNNER_TEMP}/animation-render"
+          python scripts/render_animation.py --input fixtures/animation-package-g3-live.json --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" --assets-dir "${RUNNER_TEMP}/animation-render/assets" --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" --report "${RUNNER_TEMP}/animation-render/render-report.json"
+
+      - name: Upload renderer proof artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: violin-prince-renderer-proof
+          path: "${{ runner.temp }}/animation-render/**"
+          if-no-files-found: error
+          retention-days: 14
+
   anthropic-smoke:
     name: Test Claude-style alias through FreeLLMAPI
     needs: evaluate
-    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.modified, '.github/triggers/live-evaluation.txt')))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

@@ -87,6 +87,19 @@ The package always records:
 - `approval.creator_review_required = true`
 - `approval.publishing_authorized = false`
 
+## Procedural 2.5D renderer proof v1
+
+The AI Lab includes an isolated renderer adapter for the current G3 violin-versus-piano asset set. It consumes the package's four shots, compositing layers, motion beats and camera transforms and exports:
+
+- A silent H.264 MP4 at 720×1280, 25 fps, 500 frames and 20 seconds.
+- Four reusable SVG and PNG visual-asset exports.
+- Four full-resolution PNG scene keyframes.
+- A JSON render receipt with frame count, codec, duration, file size and SHA-256.
+
+The adapter currently supports exactly these authored vector asset IDs: `violin_open_g3_string`, `piano_g3_key_action`, `spectral_comparison_arcs`, and `studio_instrument_void`. It fails closed for unknown asset IDs rather than substituting generic artwork. It animates the bow/string, piano hammer/key and spectral elements, with depth-separated parallax, camera movement and direct-on-scene typography.
+
+This is a procedural vector 2.5D proof, not photoreal image generation, a general-purpose renderer, a true-3D scene, or the creator-approved Violin Prince presenter rig. It contains no voice, music or creator-recorded violin audio. Production approval and publishing authorization remain false, and creator review is required.
+
 ## Next adapter milestone
 
-A separate renderer adapter can read this contract and produce actual layered scenes, animation, and a video file in the AI Lab. It must preserve the frame timing and creator constraints above. Moving any accepted output into the production Autopilot remains a separate, explicitly reviewed integration.
+Future adapter work can expand the authored asset set, add creator-approved character rigging, and integrate approved recorded audio. Any accepted output moving into the production Autopilot remains a separate, explicitly reviewed integration.
