@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Verified loader for the compressed procedural 2.5D renderer source."""
+"""Verified loader and narrow presentation-fix layer for the procedural renderer."""
 from __future__ import annotations
-
 import base64
 import gzip
+import re
 from pathlib import Path
 
 _source_dir = Path(__file__).with_name("renderer-source")
@@ -17,3 +17,28 @@ _source = gzip.decompress(base64.b64decode(_encoded, validate=True)).decode("utf
 if len(_source) != 26690:
     raise RuntimeError(f"Renderer source length check failed ({len(_source)} characters).")
 exec(compile(_source, str(Path(__file__)), "exec"), globals())
+
+# Remove stale comparison labels from the piano close-up and enlarge final instruments.
+_original_frame_svg = frame_svg
+
+def frame_svg(document, frame):
+    svg = _original_frame_svg(document, frame)
+    if 125 <= frame < 250:
+        svg = svg.replace('<text x="75" y="475" fill="#F4D48A" font-family="sans-serif" font-size="20" letter-spacing="5">VIOLIN  /  SUSTAINED</text>', "")
+        svg = svg.replace('<text x="75" y="865" fill="#91D5D9" font-family="sans-serif" font-size="20" letter-spacing="5">PIANO  /  DECAY</text>', "")
+    if 375 <= frame < 500:
+        layouts = (("violin_open_g3_string", 194.40, 704.00), ("piano_g3_key_action", 525.60, 704.00))
+        for asset_id, x, y in layouts:
+            marker = f'data-asset="{asset_id}" transform="'
+            marker_at = svg.find(marker)
+            if marker_at < 0:
+                continue
+            start = marker_at + len(marker)
+            end = svg.find('">', start)
+            if end < 0:
+                continue
+            transform = svg[start:end]
+            transform = re.sub(r"translate\\([^)]*\\)", f"translate({x:.2f} {y:.2f})", transform, count=1)
+            transform = re.sub(r"scale\\(([0-9.]+)\\)", lambda match: f"scale({float(match.group(1)) * (0.60 / 0.54):.4f})", transform, count=1)
+            svg = svg[:start] + transform + svg[end:]
+    return svg
