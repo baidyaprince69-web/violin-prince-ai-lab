@@ -687,7 +687,7 @@ test("quality review retries one HTTP 429 on the same model using the bounded Re
   assert.match(review.attempts[0].error, /HTTP 429/);
   assert.equal(review.attempts[1].status, "success");
   assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
-  assert.deepEqual(review.attempts.map(attempt => attempt.maxTokens), [400, 400]);
+  assert.deepEqual(review.attempts.map(attempt => attempt.maxTokens), [700, 700]);
   assert.equal(result.report.assembledOutput.quality_review.continuity_notes.length, 1);
 });
 
@@ -699,8 +699,8 @@ test("quality review retries a truncated compact response once with a smaller ex
   assert.equal(review.status, "success");
   assert.equal(review.attempts.length, 2);
   assert.equal(review.attempts[0].finishReason, "length");
-  assert.equal(review.attempts[0].maxTokens, 400);
-  assert.equal(review.attempts[1].maxTokens, 800);
+  assert.equal(review.attempts[0].maxTokens, 700);
+  assert.equal(review.attempts[1].maxTokens, 1400);
   assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
   assert.equal(review.attempts[1].status, "success");
 });
