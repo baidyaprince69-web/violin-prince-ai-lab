@@ -43,22 +43,20 @@ function sourceEvaluation() {
 
 function visualBibleAndAssets() {
   return {
-    visual_bible: {
-      visual_style: "Premium cinematic 2.5D instrument animation with tactile materials and dimensional layered compositions.",
-      palette: [
-        { name: "Amber", hex: "#D99A45", usage: "Warm highlights and violin identity." },
-        { name: "Cyan", hex: "#4BBBC7", usage: "Cool piano and spectrum accents." }
-      ],
-      lighting_language: "Motivated studio lighting with controlled highlights and softly detailed shadows.",
-      depth_language: "Separate background, midground and foreground assets for visible parallax depth.",
-      camera_language: "Measured macro moves and smooth transitions that preserve spatial orientation.",
-      typography_language: "Place typography directly over the animated scene without card panels or subtitle boxes."
-    },
+    visual_style: "Premium cinematic 2.5D instrument animation with tactile materials and dimensional macro compositions.",
+    palette: [
+      { name: "Amber", hex: "#D99A45", usage: "Warm violin identity and highlights." },
+      { name: "Cyan", hex: "#4BBBC7", usage: "Cool piano and spectrum accents." }
+    ],
+    lighting_language: "Motivated studio key light with controlled highlights and detailed shadows.",
+    depth_language: "Separate foreground, midground and background planes for visible parallax.",
+    camera_language: "Measured macro movement with smooth spatially motivated transitions.",
+    typography_language: "Direct-on-scene typography with no subtitle cards or text panels.",
     assets: [
-      { id: "violin_g_string", kind: "prop", name: "Violin G string", description: "A detailed isolated violin string and bridge segment with warm maple materials and a visible vibration path.", depth_default: 540, transparent_background: true, generation_prompt: "Isolated close-up of the violin G string and bridge segment, accurate string placement, warm maple texture, controlled studio lighting, transparent background.", continuity_lock: "Preserve the same G string gauge, bridge location and amber lighting in every shot." },
-      { id: "piano_g_key", kind: "prop", name: "Piano G3 key", description: "A close-up piano G3 key and corresponding hammer-string mechanism with realistic wood and felt detail.", depth_default: 520, transparent_background: true, generation_prompt: "Isolated macro view of piano G3 key action, hammer and corresponding string, plausible wood and felt, cool edge light, transparent background.", continuity_lock: "Keep the same G3 key and hammer position when revisited." },
-      { id: "studio_depth", kind: "environment", name: "Instrument studio", description: "A layered dark instrument studio with atmospheric depth and tactile acoustic surfaces.", depth_default: 900, transparent_background: false, generation_prompt: "Portrait cinematic instrument studio environment, dark tactile acoustic surfaces, gentle atmospheric depth, subtle practical highlights, uncluttered negative space, no text or logos.", continuity_lock: "Maintain the same studio architecture and lighting direction." },
-      { id: "spectrum_lines", kind: "graphic", name: "Harmonic spectrum", description: "A clean set of harmonic frequency lines for a visual comparison between sustained and decaying sound.", depth_default: 400, transparent_background: true, generation_prompt: "Isolated elegant harmonic spectrum line graphic with clean separated frequency bands, warm amber and cool cyan light, transparent background, no panels or labels.", continuity_lock: "Use consistent line thickness and the shared amber/cyan palette." }
+      { id: "violin_g_string", kind: "prop", name: "Violin G string", cue: "Accurate maple bridge segment with a visibly vibrating G string." },
+      { id: "piano_g3_key", kind: "prop", name: "Piano G3 key", cue: "Piano G3 key with felt hammer and matching string mechanism." },
+      { id: "studio_depth", kind: "environment", name: "Instrument studio", cue: "Layered dark acoustic studio with atmospheric depth and warm reflections." },
+      { id: "spectrum_lines", kind: "graphic", name: "Harmonic spectrum", cue: "Floating harmonic bars with precise spacing and amber cyan light." }
     ]
   };
 }
@@ -92,7 +90,8 @@ async function runScenario({
   invalidFrame = false,
   truncateFirstTask = false,
   rateLimitFirstTask = false,
-  failScene1 = false
+  failScene1 = false,
+  invalidCharacterAsset = false
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
   const requests = [];
@@ -122,7 +121,16 @@ async function runScenario({
         "x-routed-via": routePlatform + "/" + routedModel
       });
       response.end(JSON.stringify({
-        choices: [{ finish_reason: "length", message: { role: "assistant", content: '{"visual_bible":' } }]
+        choices: [{
+          finish_reason: "length",
+          message: { role: "assistant", content: "" },
+        }],
+        usage: {
+          prompt_tokens: 420,
+          completion_tokens: body.max_tokens,
+          total_tokens: 420 + body.max_tokens,
+          completion_tokens_details: { reasoning_tokens: body.max_tokens },
+        },
       }));
       return;
     }
@@ -145,6 +153,7 @@ async function runScenario({
     const output = globalTask
       ? visualBibleAndAssets()
       : shotDirection(Number(sceneMatch?.[1] ?? 1), invalidFrame);
+    if (globalTask && invalidCharacterAsset) output.assets[0].kind = "character";
     response.end(JSON.stringify({
       id: "chatcmpl_mock_animation",
       model: routedModel,
@@ -163,7 +172,9 @@ async function runScenario({
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
         allowedPlatforms: ["kilo", "ovh", "aihorde"],
-        allowedKiloModels: [preferredModel, secondModel, "kilo-auto/free"]
+        allowedKiloModels: [preferredModel, secondModel, "kilo-auto/free"],
+        reasoningDisabledModelIds: [preferredModel],
+        reasoningLowEffortModelIds: [secondModel]
       }
     }), { mode: 0o600 });
     await writeFile(path.join(temp, "freellmapi-api-key.txt"), "freellmapi-mock-key", { mode: 0o600 });
@@ -214,7 +225,9 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
   assert.equal(result.requests.length, 5, "one visual bible plus four individual shot requests");
   assert.equal(result.requests[0].model, preferredModel);
-  assert.equal(result.requests[0].max_tokens, 1800);
+  assert.equal(result.requests[0].max_tokens, 1_000);
+  assert.deepEqual(result.requests[0].reasoning, { enabled: false, effort: "none" });
+  assert.equal(result.requests[1].reasoning_effort, "low");
   assert.ok(result.requests.slice(1).every(request => request.max_tokens === 800));
   assert.ok(result.requests[1].messages[1].content.toLowerCase().includes("shared g3 pitch"));
   assert.ok(result.requests[2].messages[1].content.toLowerCase().includes("shared g3 pitch"));
@@ -225,6 +238,11 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.project.fps, 25);
   assert.equal(result.report.project.total_frames, 500);
   assert.equal(result.report.assets.length, 4);
+  assert.equal(result.report.assets[0].id, "violin_g_string");
+  assert.match(result.report.assets[0].generation_prompt, /cinematic 2.5D instrument animation/i);
+  assert.match(result.report.assets[0].continuity_lock, /Amber and Cyan/i);
+  assert.equal(result.report.assets[0].transparent_background, true);
+  assert.equal(result.report.assets[2].transparent_background, false);
   assert.equal(result.report.shots.length, 4);
   for (const shot of result.report.shots) {
     assert.equal(shot.motion_beats.length, 2);
@@ -257,9 +275,11 @@ test("Animation Director rejects an unsupported compact camera preset", async ()
 test("Animation Director retries a truncated small subtask once with a modest token increase", async () => {
   const result = await runScenario({ truncateFirstTask: true });
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
-  assert.equal(result.requests[0].max_tokens, 1800);
-  assert.equal(result.requests[1].max_tokens, 2000);
+  assert.equal(result.requests[0].max_tokens, 1_000);
+  assert.equal(result.requests[1].max_tokens, 1_400);
   assert.equal(result.requests.length, 6);
+  assert.equal(result.report.subtaskResults[0].attempts[0].finishReason, "length");
+  assert.equal(result.report.subtaskResults[0].attempts[0].reasoningTokens, 1_000);
   assert.equal(result.report.shots.length, 4);
 });
 
@@ -272,6 +292,13 @@ test("Animation Director preserves the completed visual bible and assets if a la
   assert.equal(result.report.partial.shots.length, 0);
   assert.match(result.markdown, /## Asset library/);
   assert.match(result.markdown, /scene_1 failed/);
+});
+
+test("Animation Director rejects an invented presenter asset without creator-approved source material", async () => {
+  const result = await runScenario({ invalidCharacterAsset: true });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /Character assets are forbidden/);
+  assert.equal(result.report.production_approval, false);
 });
 
 test("Animation Director advances to a different model after a pinned-model rate limit", async () => {
