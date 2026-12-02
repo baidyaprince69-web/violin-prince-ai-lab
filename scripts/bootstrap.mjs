@@ -120,6 +120,12 @@ async function fetchLiveKiloFreeModels() {
   const selected = [...unique.values()];
 
   return {
+    reasoningDisabledModelIds: selected
+      .filter(model => reasoningControlFor(model)?.type === "disabled")
+      .map(model => model.id),
+    reasoningLowEffortModelIds: selected
+      .filter(model => reasoningControlFor(model)?.type === "low")
+      .map(model => model.id),
     modelRows: selected.map(model => {
       const inputs = model.architecture?.input_modalities ?? [];
       const params = model.supported_parameters ?? [];
@@ -145,7 +151,12 @@ async function fetchLiveKiloFreeModels() {
   };
 }
 
-const { modelRows, catalogCount } = await fetchLiveKiloFreeModels();
+const {
+  modelRows,
+  catalogCount,
+  reasoningDisabledModelIds,
+  reasoningLowEffortModelIds,
+} = await fetchLiveKiloFreeModels();
 const allowedKiloModels = modelRows.map(model => model.modelId);
 
 const adminEmail = "ai-lab@invalid.example";
@@ -174,12 +185,8 @@ fs.writeFileSync(runtimePath, JSON.stringify({
     personalProviderKeysIncluded: false,
     allowedPlatforms,
     allowedKiloModels,
-    reasoningDisabledModelIds: selected
-      .filter(model => reasoningControlFor(model)?.type === "disabled")
-      .map(model => model.id),
-    reasoningLowEffortModelIds: selected
-      .filter(model => reasoningControlFor(model)?.type === "low")
-      .map(model => model.id),
+    reasoningDisabledModelIds,
+    reasoningLowEffortModelIds,
   },
 }), { mode: 0o600 });
 
