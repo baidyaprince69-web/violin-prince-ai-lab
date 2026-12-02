@@ -38,6 +38,22 @@ if (
 }
 const declaredKiloModelIds = [...costPolicy.allowedKiloModels];
 const declaredKiloModelSet = new Set(declaredKiloModelIds);
+const reasoningDisabledModelIds = costPolicy.reasoningDisabledModelIds;
+const reasoningLowEffortModelIds = costPolicy.reasoningLowEffortModelIds;
+if (
+  !Array.isArray(reasoningDisabledModelIds) ||
+  !Array.isArray(reasoningLowEffortModelIds) ||
+  [...reasoningDisabledModelIds, ...reasoningLowEffortModelIds].some(id =>
+    typeof id !== "string" || !declaredKiloModelSet.has(id)
+  ) ||
+  new Set(reasoningDisabledModelIds).size !== reasoningDisabledModelIds.length ||
+  new Set(reasoningLowEffortModelIds).size !== reasoningLowEffortModelIds.length ||
+  reasoningDisabledModelIds.some(id => reasoningLowEffortModelIds.includes(id))
+) {
+  throw new Error("Catalog-declared reasoning controls are invalid; refusing to send model requests.");
+}
+const reasoningDisabledModelSet = new Set(reasoningDisabledModelIds);
+const reasoningLowEffortModelSet = new Set(reasoningLowEffortModelIds);
 
 
 async function apiRequest(route, options = {}) {
@@ -59,7 +75,10 @@ async function apiRequest(route, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status} from ${route}: ${data?.error?.message ?? "unknown error"}`);
+    const error = new Error(`HTTP ${response.status} from ${route}: ${data?.error?.message ?? "unknown error"}`);
+    error.status = response.status;
+    error.retryAfter = response.headers.get("retry-after");
+    throw error;
   }
   return { data, headers: response.headers };
 }
@@ -270,19 +289,91 @@ const stages = [
   {
     id: "quality_review",
     label: "Continuity and fact review",
-    maxTokens: 750,
-    prompt: context =>
-      "TASK 5 OF 5 — REVIEW, DO NOT REWRITE\n" +
-      "Topic: " + topic + "\n" +
-      "Research brief: " + JSON.stringify(context.research_brief) + "\n" +
-      "Narration: " + JSON.stringify(context.narration) + "\n" +
-      "Four-scene plan: " + JSON.stringify(context.scenes_1_2.scenes.concat(context.scenes_3_4.scenes)) + "\n\n" +
-      "Check only narration/visual consistency, continuity between scenes, timing, and factual claims that need source verification. Do not claim external fact-checking. Do not approve for production. " +
-      "Return one JSON object with four arrays: issues, continuity_notes, facts_to_verify, suggested_fixes. Use concise, specific observations. Empty arrays are allowed when appropriate. Do not use placeholder phrases.",
+    maxTokens: 400,
+    prompt: context => {
+      const allScenes = context.scenes_1_2.scenes.concat(context.scenes_3_4.scenes);
+      const compactScenes = allScenes.map(scene => ({
+        scene_number: scene.scene_number,
+        duration_seconds: scene.duration_seconds,
+        visual: String(scene.visual ?? "").slice(0, 160),
+        motion: String(scene.motion ?? "").slice(0, 130),
+        camera: String(scene.camera ?? "").slice(0, 80),
+        lighting: String(scene.lighting ?? "").slice(0, 80),
+        transition: String(scene.transition ?? "").slice(0, 80),
+      }));
+      const factsToCheck = [
+        ...(context.research_brief.facts_to_verify ?? []),
+        ...(context.narration.facts_to_verify ?? []),
+      ];
+      return "TASK 5 OF 5 — QUALITY REVIEW ONLY; DO NOT REWRITE OR APPROVE FOR PRODUCTION\n" +
+        "Review this compact plan: " + JSON.stringify({
+          topic,
+          key_idea: String(context.research_brief.key_idea ?? "").slice(0, 160),
+          narration: String(context.narration.narration ?? "").slice(0, 420),
+          facts_to_verify: [...new Set(factsToCheck)].slice(0, 3).map(claim => String(claim).slice(0, 140)),
+          scenes: compactScenes,
+        }) + "\n\n" +
+        "Check alignment, continuity, total timing, and claims still needing external verification. You have NOT browsed or fact-checked externally. " +
+        "Return exactly one JSON object with these seven keys: narration_visual_alignment, continuity_summary, timing_summary (each one sentence, maximum 16 words); issues (0–2 short items); continuity_notes (exactly one concrete item); facts_to_verify (1–2 unresolved claims); suggested_fixes (0–2 short items, required when issues are present). " +
+        "Keep the complete response below 90 words. Use only supplied details. Return only these seven keys; no approval or verification metadata. No production approval.";
+    },
     validate: value => {
-      if (!value || !Array.isArray(value.issues) || !Array.isArray(value.continuity_notes) ||
-          !Array.isArray(value.facts_to_verify) || !Array.isArray(value.suggested_fixes)) {
-        throw new Error("Review JSON must include issues, continuity_notes, facts_to_verify, and suggested_fixes arrays.");
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("Quality review must be a JSON object.");
+      }
+      const allowedReviewFields = new Set([
+        "narration_visual_alignment",
+        "continuity_summary",
+        "timing_summary",
+        "issues",
+        "continuity_notes",
+        "facts_to_verify",
+        "suggested_fixes",
+      ]);
+      const unsupportedReviewFields = Object.keys(value).filter(field => !allowedReviewFields.has(field));
+      if (unsupportedReviewFields.length > 0) {
+        throw new Error(
+          "Quality review contains unsupported fields: " + unsupportedReviewFields.join(", ") + "."
+        );
+      }
+      requireMeaningfulString(value.narration_visual_alignment, "Quality review narration_visual_alignment", 24);
+      requireMeaningfulString(value.continuity_summary, "Quality review continuity_summary", 24);
+      requireMeaningfulString(value.timing_summary, "Quality review timing_summary", 16);
+
+      const arrayFields = ["issues", "continuity_notes", "facts_to_verify", "suggested_fixes"];
+      const maximumItems = { issues: 2, continuity_notes: 1, facts_to_verify: 2, suggested_fixes: 2 };
+      const reviewText = [
+        value.narration_visual_alignment,
+        value.continuity_summary,
+        value.timing_summary,
+        ...arrayFields.flatMap(field => value[field] ?? []),
+      ];
+      const reviewWordCount = reviewText.join(" ").trim().split(/\s+/).filter(Boolean).length;
+      if (reviewWordCount > 110) {
+        throw new Error("Quality review exceeds the 110-word output limit.");
+      }
+      for (const field of arrayFields) {
+        if (!Array.isArray(value[field])) {
+          throw new Error("Quality review " + field + " must be an array.");
+        }
+        if (value[field].length > maximumItems[field]) {
+          throw new Error("Quality review " + field + " must contain no more than " + maximumItems[field] + " concise items.");
+        }
+        value[field].forEach((item, index) => {
+          const cleanItem = requireMeaningfulString(item, "Quality review " + field + " item " + (index + 1), 12);
+          if (cleanItem.split(/\s+/).length > 22) {
+            throw new Error("Quality review " + field + " items must stay under 23 words.");
+          }
+        });
+      }
+      if (value.continuity_notes.length !== 1) {
+        throw new Error("Quality review must include exactly one concrete continuity note.");
+      }
+      if (value.facts_to_verify.length < 1) {
+        throw new Error("Quality review must retain at least one unresolved fact for independent verification.");
+      }
+      if (value.issues.length > 0 && value.suggested_fixes.length < 1) {
+        throw new Error("Quality review must suggest at least one fix when it reports an issue.");
       }
     },
   },
@@ -364,6 +455,7 @@ async function runStage(stage, stageIndex) {
     ? assignment.attemptModelIds
     : [autoRouterModelId];
   let expandedTokenRetryUsed = false;
+  let rateLimitRetryUsed = false;
 
   for (let candidateIndex = 0; candidateIndex < attemptModelIds.length; candidateIndex += 1) {
     const requestModelId = attemptModelIds[candidateIndex];
@@ -377,6 +469,11 @@ async function runStage(stage, stageIndex) {
         attemptNumber: attempts.length + 1,
         candidateNumber: candidateIndex + 1,
         maxTokens: attemptMaxTokens,
+        reasoningControl: reasoningDisabledModelSet.has(requestModelId)
+          ? "disabled"
+          : reasoningLowEffortModelSet.has(requestModelId)
+            ? "low"
+            : "provider-default",
       };
 
       try {
@@ -385,18 +482,25 @@ async function runStage(stage, stageIndex) {
           " (candidate " + (candidateIndex + 1) + "/" + attemptModelIds.length +
           ", call " + attempt.attemptNumber + ")"
         );
+        const requestBody = {
+          model: requestModelId,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: stage.prompt(stageContext) },
+          ],
+          max_tokens: attemptMaxTokens,
+          temperature: 0.2,
+        };
+        if (reasoningDisabledModelSet.has(requestModelId)) {
+          requestBody.reasoning = { enabled: false, effort: "none" };
+        } else if (reasoningLowEffortModelSet.has(requestModelId)) {
+          requestBody.reasoning_effort = "low";
+        }
+
         const response = await apiRequest("/v1/chat/completions", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            model: requestModelId,
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: stage.prompt(stageContext) },
-            ],
-            max_tokens: attemptMaxTokens,
-            temperature: 0.2,
-          }),
+          body: JSON.stringify(requestBody),
           signal: AbortSignal.timeout(75_000),
         });
 
@@ -438,10 +542,27 @@ async function runStage(stage, stageIndex) {
         };
       } catch (error) {
         attempt.error = error.message;
+        if (Number.isInteger(error.status)) attempt.httpStatus = error.status;
         attempts.push(attempt);
         console.log("Stage " + stage.id + " model " + requestModelId + " failed: " + error.message);
 
-        // A 404, 429, invalid JSON, placeholder, or route-guard rejection moves
+        // A rate limit gets one bounded retry on the same model. Honor a
+        // reasonable Retry-After value, capped at five seconds, then continue.
+        if (Number(error.status) === 429 && !rateLimitRetryUsed) {
+          rateLimitRetryUsed = true;
+          const retryAfterSeconds = Number(error.retryAfter);
+          const retryDelayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+            ? Math.min(Math.max(retryAfterSeconds * 1000, 1_000), 5_000)
+            : 2_000;
+          console.log(
+            "Stage " + stage.id + ": retrying the same model once after HTTP 429 in " +
+            retryDelayMs + "ms."
+          );
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+          continue;
+        }
+
+        // A 404, repeated 429, invalid JSON, placeholder, or route-guard rejection moves
         // straight to the next live model. Only finish_reason=length earns one
         // same-model retry, and that retry is bounded to one per stage.
         if (attempt.finishReason === "length" && !expandedTokenRetryUsed) {
@@ -518,14 +639,13 @@ function asFactStrings(values) {
 
 let assembledOutput = null;
 let finalValidation = null;
-const requiredStagesSucceeded = ["research_brief", "narration", "scenes_1_2", "scenes_3_4"]
-  .every(id => Boolean(pipelineOutputs[id]));
+const requiredStagesSucceeded = stages.every(stage => Boolean(pipelineOutputs[stage.id]));
 
 if (requiredStagesSucceeded) {
   const research = pipelineOutputs.research_brief;
   const narration = pipelineOutputs.narration;
   const scenes = pipelineOutputs.scenes_1_2.scenes.concat(pipelineOutputs.scenes_3_4.scenes);
-  const review = pipelineOutputs.quality_review ?? null;
+  const review = pipelineOutputs.quality_review;
   const factsToVerify = [
     ...asFactStrings(research.facts_to_verify),
     ...asFactStrings(narration.facts_to_verify),
@@ -543,6 +663,7 @@ if (requiredStagesSucceeded) {
   };
   finalValidation = scoreOutput(assembledOutput);
   finalValidation.motionFieldsComplete = scenes.every(scene => typeof scene.motion === "string" && scene.motion.trim());
+  finalValidation.qualityReviewComplete = true;
 }
 
 const report = {
@@ -567,7 +688,7 @@ const report = {
     personalProviderKeysIncluded: false,
     note: "Each specialist tries its assigned live zero-priced Kilo model, then a different verified Kilo model, then FreeLLMAPI Auto as the final fallback. No personal provider keys are included, and responses from unapproved provider routes are rejected.",
   },
-  note: "This is a text and scene-planning pipeline only. The structural score does not verify factual accuracy, artistic quality, animation, rendering, or production readiness.",
+  note: "This is a text and scene-planning pipeline only. A valid continuity/fact review is mandatory for a successful run, but it does not verify facts externally or grant production approval. The structural score does not verify artistic quality, animation, rendering, or production readiness.",
 };
 
 fs.writeFileSync(outputJson, JSON.stringify(report, null, 2), "utf8");
@@ -630,7 +751,13 @@ if (assembledOutput) {
   lines.push("- **Scene count:** " + finalValidation.sceneCount);
   lines.push("- **Total duration:** " + finalValidation.sceneDurationSeconds + " seconds");
   lines.push("- **Motion fields complete:** " + finalValidation.motionFieldsComplete);
-  lines.push("- **Quality review:** " + (assembledOutput.quality_review ? "completed" : "unavailable"), "");
+  lines.push("- **Quality review:** completed (mandatory structural check; not production approval)", "");
+  lines.push("## Quality review notes", "");
+  lines.push("- **Narration / visual alignment:** " + assembledOutput.quality_review.narration_visual_alignment);
+  lines.push("- **Continuity:** " + assembledOutput.quality_review.continuity_summary);
+  lines.push("- **Timing:** " + assembledOutput.quality_review.timing_summary);
+  lines.push("- **Issues found:** " + assembledOutput.quality_review.issues.length);
+  lines.push("- **Suggested fixes:** " + assembledOutput.quality_review.suggested_fixes.length, "");
 }
 
 for (const stage of pipelineResults.filter(item => item.status !== "success")) {
@@ -655,10 +782,10 @@ lines.push(
 fs.writeFileSync(outputMarkdown, lines.join("\n"), "utf8");
 
 if (!assembledOutput) {
-  throw new Error("The pipeline could not complete all four required content stages. The partial report was written.");
+  throw new Error("The pipeline could not complete all five required stages, including the mandatory quality review. The partial report was written.");
 }
 if (!finalValidation.motionFieldsComplete || finalValidation.sceneCount !== 4 ||
-    finalValidation.sceneDurationSeconds !== 20) {
+    finalValidation.sceneDurationSeconds !== 20 || finalValidation.qualityReviewComplete !== true) {
   throw new Error("The assembled output failed final structure checks. The report was written.");
 }
 console.log("Pipeline completed: four scenes, 20 seconds, " + finalValidation.narrationWords + " narration words.");

@@ -1,0 +1,44 @@
+name: Validate AI Lab changes
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/validate-lab.yml"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/validate-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-ai-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Syntax and local mock-provider tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check scripts/bootstrap.mjs
+          node --check scripts/get-gateway-key.mjs
+          node --check scripts/evaluate.mjs
+          node --check tests/pipeline.integration.test.mjs
+
+      - name: Run local mock-provider regression tests
+        run: node --test tests/pipeline.integration.test.mjs
