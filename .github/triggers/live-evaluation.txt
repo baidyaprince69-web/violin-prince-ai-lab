@@ -1,2 +1,2 @@
-Live AI evaluation trigger marker.
+Live AI evaluation trigger marker. Sequence 2: validate matching G3 across violin and piano.
 This file is the only push path that starts the paid/quota-consuming live evaluation workflow.
