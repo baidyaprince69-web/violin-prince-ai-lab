@@ -1,2 +1,2 @@
-Live AI evaluation trigger marker. Sequence 2: validate matching G3 across violin and piano.
-This file is the only push path that starts the paid/quota-consuming live evaluation workflow.
+Live AI evaluation trigger marker. Sequence 3: require G3 in spoken narration, scene prompts and asset cues.
+This file is the only push path that starts the quota-consuming live evaluation workflow.
