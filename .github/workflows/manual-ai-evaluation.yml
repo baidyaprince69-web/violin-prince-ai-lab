@@ -97,7 +97,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          IMAGE="ghcr.io/tashfeenahmed/freellmapi:latest"
+          pulled=false
+          for attempt in 1 2 3 4; do
+            echo "Pulling FreeLLMAPI image (attempt ${attempt}/4)..."
+            if docker pull "$IMAGE"; then
+              pulled=true
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 5))
+              echo "Registry transfer failed; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+          if [ "$pulled" != true ]; then
+            echo "::error::FreeLLMAPI image pull failed after four attempts."
+            exit 1
+          fi
           ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
           docker run -d \
             --name freellmapi-ai-lab \
@@ -172,7 +189,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          IMAGE="ghcr.io/tashfeenahmed/freellmapi:latest"
+          pulled=false
+          for attempt in 1 2 3 4; do
+            echo "Pulling FreeLLMAPI image (attempt ${attempt}/4)..."
+            if docker pull "$IMAGE"; then
+              pulled=true
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 5))
+              echo "Registry transfer failed; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+          if [ "$pulled" != true ]; then
+            echo "::error::FreeLLMAPI image pull failed after four attempts."
+            exit 1
+          fi
           ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
           docker run -d \
             --name freellmapi-anthropic-smoke \
