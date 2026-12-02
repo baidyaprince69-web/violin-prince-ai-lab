@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - "feat/2p5d-animation-package"
+      - "feat/2p5d-renderer-proof"
     paths:
       - ".github/triggers/live-evaluation.txt"
   workflow_dispatch:
@@ -34,7 +35,7 @@ jobs:
     name: Syntax and local mock-provider tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out lab
         uses: actions/checkout@v4
@@ -43,6 +44,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2
+          python -m pip install --disable-pip-version-check --no-input -r scripts/requirements-render.txt
 
       - name: Check JavaScript syntax
         run: |
@@ -64,6 +76,12 @@ jobs:
       - name: Run 2.5D animation-package regression tests
         run: node --test tests/animation-package.integration.test.mjs
 
+      - name: Check renderer Python syntax
+        run: python -m py_compile scripts/render_animation.py tests/test_animation_renderer.py
+
+      - name: Run renderer contract and MP4 integration tests
+        run: python -m unittest discover -s tests -p 'test_animation_renderer.py' -v
+
   evaluate:
     name: Start temporary gateway and compare models
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
@@ -81,6 +99,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Validate lab scripts
         run: |
@@ -141,6 +164,22 @@ jobs:
       - name: Create AI-directed 2.5D animation production package
         run: node scripts/prepare-animation.mjs
 
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2
+          python -m pip install --disable-pip-version-check --no-input -r scripts/requirements-render.txt
+
+      - name: Render verified 20-second 2.5D MP4
+        run: |
+          mkdir -p "${RUNNER_TEMP}/animation-render"
+          python scripts/render_animation.py \
+            --input "${RUNNER_TEMP}/animation-package.json" \
+            --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" \
+            --assets-dir "${RUNNER_TEMP}/animation-render/assets" \
+            --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" \
+            --report "${RUNNER_TEMP}/animation-render/render-report.json"
+
       - name: Upload evaluation report
         if: always()
         uses: actions/upload-artifact@v4
@@ -151,6 +190,7 @@ jobs:
             ${{ runner.temp }}/evaluation.json
             ${{ runner.temp }}/animation-package.md
             ${{ runner.temp }}/animation-package.json
+            ${{ runner.temp }}/animation-render/**
           if-no-files-found: warn
           retention-days: 14
 
