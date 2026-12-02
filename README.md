@@ -34,6 +34,7 @@ A manually triggered GitHub Actions workflow:
 6. Scores returned JSON for basic structure, narration length, scene count, and timing.
 7. Uploads a Markdown and JSON comparison report as a workflow artifact.
 8. Stops and removes the temporary gateway container.
+9. Runs a separate Animation Director against the completed five-stage plan. It writes a renderer-neutral 2.5D package with a visual bible, reusable asset-generation prompts, four frame-addressed shots, layered parallax layouts, camera paths, motion beats, and continuity fixes. The package is uploaded alongside the evaluation report; no images, audio, or video are generated at this stage.
 
 Your personal computer does not need to be on. The gateway exists only during the workflow run; it is not a permanent cloud service.
 
@@ -86,7 +87,9 @@ Each task starts with a bounded output-token budget (900, 850, 1,300, 1,300, and
 
 The quality reviewer does not browse the web or independently verify facts. All factual claims listed in the report still require external checking. Its successful completion means only that the internal review produced the required structured notes; it does not mean that the plan is production-approved. If the reviewer fails, the workflow still uploads the partial report but exits unsuccessfully and does not assemble a completed plan.
 
-It does **not** generate images, animate a character, render a video, approve production assets, or publish to YouTube.
+After a successful review, the separate Animation Director creates a renderer-neutral 2.5D scene package. It specifies an asset library, independent generation prompts, frame-addressed shots, parallax layers, camera transforms, motion beats, and continuity fixes. See [docs/animation-package-v1.md](docs/animation-package-v1.md) for the handoff contract. This is a production package only: it does not generate assets, run a character rig, render video, synthesize voice, or publish. The package always sets `production_approval=false` and `publishing_authorized=false`.
+
+It does **not yet** generate images, animate a character, render a video, approve production assets, or publish to YouTube. The new animation package is the structured handoff for that future production stage.
 
 ## Important limitations
 
