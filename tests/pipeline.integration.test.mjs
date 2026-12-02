@@ -273,6 +273,7 @@ async function runScenario(options) {
       requestedModels: gateway.requestedModels,
       requestedTokenBudgets: gateway.requestedTokenBudgets,
       requestedReasoningEfforts: gateway.requestedReasoningEfforts,
+      requestedReasoningSettings: gateway.requestedReasoningSettings,
       requestedPrompts: gateway.requestedPrompts
     };
   } finally {
@@ -643,7 +644,7 @@ test("quality review rejects extra fields that could imply approval or verificat
   assert.equal(result.report.finalValidation, null);
 });
 
-test("all specialist calls request low reasoning effort to reserve completion budget for JSON output", async () => {
+test("all specialist calls use only catalog-declared reasoning controls", async () => {
   const result = await runScenario({});
 
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
@@ -660,7 +661,13 @@ test("all specialist calls request low reasoning effort to reserve completion bu
       : setting.reasoning === null && setting.reasoningEffort === "low"
   ));
   assert.ok(result.report.stageResults.every(stage =>
-    stage.attempts.every(attempt => attempt.reasoningEffort === "low")
+    stage.attempts.every(attempt =>
+      attempt.reasoningControl === (
+        attempt.modelId === "vendor/model-alpha:free" ? "disabled" :
+        attempt.modelId === "vendor/model-beta:free" ? "low" :
+        "provider-default"
+      )
+    )
   ));
 });
 
