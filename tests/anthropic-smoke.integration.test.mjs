@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const scriptPath = path.join(repoRoot, "scripts", "evaluate-anthropic.mjs");
+
+async function runScenario({ routedVia = "kilo/mock-model", omitRouteHeader = false } = {}) {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "vp-anthropic-smoke-"));
+  let observedRequest = null;
+  const server = createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    observedRequest = {
+      method: request.method,
+      url: request.url,
+      apiKey: request.headers["x-api-key"],
+      anthropicVersion: request.headers["anthropic-version"],
+      body: JSON.parse(raw),
+    };
+    const headers = { "content-type": "application/json" };
+    if (!omitRouteHeader) headers["x-routed-via"] = routedVia;
+    response.writeHead(200, headers);
+    response.end(JSON.stringify({
+      id: "msg_mock_001",
+      type: "message",
+      role: "assistant",
+      model: "mock-upstream-model",
+      content: [{ type: "text", text: "A bow continuously transfers energy to the string, sustaining its vibration." }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 24, output_tokens: 16 },
+    }));
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    await writeFile(path.join(temp, "freellmapi-api-key.txt"), "freellmapi-mock-key", { mode: 0o600 });
+    await writeFile(path.join(temp, "freellmapi-runtime.json"), JSON.stringify({
+      costPolicy: {
+        mode: "keyless-only",
+        personalProviderKeysIncluded: false,
+        allowedPlatforms: ["kilo", "ovh", "aihorde"],
+        allowedKiloModels: ["vendor/model-free:free", "kilo-auto/free"],
+      },
+    }), { mode: 0o600 });
+    await writeFile(path.join(temp, "freellmapi-config.json"), JSON.stringify({
+      keys: [
+        { platform: "kilo", label: "mock-kilo" },
+        { platform: "ovh", label: "mock-ovh" },
+        { platform: "aihorde", label: "mock-aihorde" },
+      ],
+      models: [
+        { platform: "kilo", modelId: "vendor/model-free:free", fallbackEnabled: true },
+        { platform: "kilo", modelId: "kilo-auto/free", fallbackEnabled: true },
+      ],
+    }), { mode: 0o600 });
+
+    const child = spawn(process.execPath, [scriptPath], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        RUNNER_TEMP: temp,
+        FREELLMAPI_BASE_URL: "http://127.0.0.1:" + address.port,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    const exitCode = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+
+    let report = null;
+    try {
+      report = JSON.parse(await readFile(path.join(temp, "anthropic-compatibility-report.json"), "utf8"));
+    } catch {
+      // Configuration errors happen before the report is initialized.
+    }
+    return { exitCode, stdout, stderr, observedRequest, report };
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+test("Anthropic smoke test sends the Claude-style alias and accepts only an approved keyless route", async () => {
+  const result = await runScenario();
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(result.observedRequest.method, "POST");
+  assert.equal(result.observedRequest.url, "/v1/messages");
+  assert.equal(result.observedRequest.apiKey, "freellmapi-mock-key");
+  assert.equal(result.observedRequest.anthropicVersion, "2023-06-01");
+  assert.equal(result.observedRequest.body.model, "claude-sonnet-4-5");
+  assert.equal(result.report.status, "success");
+  assert.equal(result.report.routedVia, "kilo/mock-model");
+  assert.equal(result.report.routedPlatform, "kilo");
+  assert.match(result.report.responseText, /transfers energy/i);
+});
+
+test("Anthropic smoke test rejects an unapproved upstream route", async () => {
+  const result = await runScenario({ routedVia: "google/mock-model" });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /Cost guard rejected unapproved upstream route/);
+  assert.equal(result.report.status, "failed");
+  assert.equal(result.report.routedVia, undefined);
+});
+
+test("Anthropic smoke test fails closed when the upstream route header is missing", async () => {
+  const result = await runScenario({ omitRouteHeader: true });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /did not include X-Routed-Via/);
+  assert.equal(result.report.status, "failed");
+});
