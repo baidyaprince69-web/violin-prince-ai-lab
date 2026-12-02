@@ -43,14 +43,19 @@ jobs:
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
           node --check scripts/evaluate-anthropic.mjs
+          node --check scripts/prepare-animation.mjs
           node --check tests/pipeline.integration.test.mjs
           node --check tests/anthropic-smoke.integration.test.mjs
+          node --check tests/animation-package.integration.test.mjs
 
       - name: Run existing pipeline regression tests
         run: node --test tests/pipeline.integration.test.mjs
 
       - name: Run Anthropic Messages API mock regression tests
         run: node --test tests/anthropic-smoke.integration.test.mjs
+
+      - name: Run 2.5D animation-package regression tests
+        run: node --test tests/animation-package.integration.test.mjs
 
   evaluate:
     name: Start temporary gateway and compare models
@@ -75,10 +80,15 @@ jobs:
           node --check scripts/bootstrap.mjs
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
+          node --check scripts/prepare-animation.mjs
           node --check tests/pipeline.integration.test.mjs
+          node --check tests/animation-package.integration.test.mjs
 
       - name: Test pipeline with local mock providers
         run: node --test tests/pipeline.integration.test.mjs
+
+      - name: Test 2.5D animation package with local mocks
+        run: node --test tests/animation-package.integration.test.mjs
 
       - name: Create ephemeral gateway configuration
         run: node scripts/bootstrap.mjs
@@ -104,6 +114,9 @@ jobs:
       - name: Run five-stage pipeline across verified free models
         run: node scripts/evaluate.mjs
 
+      - name: Create AI-directed 2.5D animation production package
+        run: node scripts/prepare-animation.mjs
+
       - name: Upload evaluation report
         if: always()
         uses: actions/upload-artifact@v4
@@ -112,6 +125,8 @@ jobs:
           path: |
             ${{ runner.temp }}/evaluation.md
             ${{ runner.temp }}/evaluation.json
+            ${{ runner.temp }}/animation-package.md
+            ${{ runner.temp }}/animation-package.json
           if-no-files-found: warn
           retention-days: 14
 
