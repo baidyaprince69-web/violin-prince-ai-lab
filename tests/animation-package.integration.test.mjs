@@ -178,7 +178,7 @@ test("Animation Director creates a renderer-neutral 2.5D package from a complete
   assert.equal(result.requestBody.model, preferredModel);
   assert.equal(result.requestBody.max_tokens, 4800);
   assert.match(result.requestBody.messages[0].content, /renderer-neutral 2\.5D scene package/i);
-  assert.match(result.requestBody.messages[0].content, /no subtitle cards/i);
+  assert.match(result.requestBody.messages[0].content, /subtitle boxes|card panels/i);
   assert.equal(result.report.schema, "violin-prince-2p5d-animation-package/v1");
   assert.equal(result.report.project.width, 720);
   assert.equal(result.report.project.height, 1280);
