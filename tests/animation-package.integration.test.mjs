@@ -318,7 +318,7 @@ test("Animation Director rejects source scenes that compare G3 with piano Middle
 test("Animation Director rejects asset libraries that assign different pitches to the instruments", async () => {
   const result = await runScenario({ invalidPitchAssets: true });
   assert.equal(result.exitCode, 1);
-  assert.match(result.report.error, /matching violin G3-string and piano G3-key assets/i);
+  assert.match(result.report.error, /reviewed G3 continuity requires distinct violin G-string and piano G3-key assets/i);
   assert.equal(result.report.production_approval, false);
 });
 
