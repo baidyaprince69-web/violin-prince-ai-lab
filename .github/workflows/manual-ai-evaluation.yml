@@ -126,7 +126,8 @@ jobs:
 
   anthropic-smoke:
     name: Test Claude-style alias through FreeLLMAPI
-    if: github.event_name == 'workflow_dispatch'
+    needs: evaluate
+    if: always() && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
