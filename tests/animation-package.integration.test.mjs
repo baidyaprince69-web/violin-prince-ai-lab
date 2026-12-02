@@ -21,7 +21,7 @@ function sourceEvaluation() {
     assembledOutput: {
       title: "Same Pitch, Different Sound",
       hook: "Same note, different sound.",
-      narration: "A violin and piano can play the same pitch yet sound different because the violin sustains its tone through bowing while the piano string is struck and fades.",
+      narration: "A violin and piano can play the same G3 pitch, yet sound different: the violin's bow sustains its open G3 string while a piano hammer strikes the matching G3 key and the sound fades.",
       production_approval: false,
       scenes: [1, 2, 3, 4].map(scene_number => ({
         scene_number,
