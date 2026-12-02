@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verified loader and narrow presentation-fix layer for the procedural renderer."""
+"""Verified loader and presentation-fix layer for the procedural renderer."""
 from __future__ import annotations
 import base64
 import gzip
@@ -16,16 +16,20 @@ if len(_encoded) != 11068:
 _source = gzip.decompress(base64.b64decode(_encoded, validate=True)).decode("utf-8")
 if len(_source) != 26690:
     raise RuntimeError(f"Renderer source length check failed ({len(_source)} characters).")
-exec(compile(_source, str(Path(__file__)), "exec"), globals())
 
-# Remove stale comparison labels from the piano close-up and enlarge final instruments.
+# Suppress the embedded implementation's CLI guard until the correction layer is installed.
+_entry_name = __name__
+__name__ = "_violin_prince_renderer_implementation"
+exec(compile(_source, str(Path(__file__)), "exec"), globals())
+__name__ = _entry_name
+
 _original_frame_svg = frame_svg
 
 def frame_svg(document, frame):
     svg = _original_frame_svg(document, frame)
     if 125 <= frame < 250:
-        svg = svg.replace('<text x="75" y="475" fill="#F4D48A" font-family="sans-serif" font-size="20" letter-spacing="5">VIOLIN  /  SUSTAINED</text>', "")
-        svg = svg.replace('<text x="75" y="865" fill="#91D5D9" font-family="sans-serif" font-size="20" letter-spacing="5">PIANO  /  DECAY</text>', "")
+        svg = re.sub(r'<text\b[^>]*>\s*VIOLIN\s*/\s*SUSTAINED\s*</text>', "", svg, flags=re.IGNORECASE)
+        svg = re.sub(r'<text\b[^>]*>\s*PIANO\s*/\s*DECAY\s*</text>', "", svg, flags=re.IGNORECASE)
     if 375 <= frame < 500:
         layouts = (("violin_open_g3_string", 194.40, 704.00), ("piano_g3_key_action", 525.60, 704.00))
         for asset_id, x, y in layouts:
@@ -42,3 +46,6 @@ def frame_svg(document, frame):
             transform = re.sub(r"scale\(([0-9.]+)\)", lambda match: f"scale({float(match.group(1)) * (0.60 / 0.54):.4f})", transform, count=1)
             svg = svg[:start] + transform + svg[end:]
     return svg
+
+if __name__ == "__main__":
+    raise SystemExit(main())
