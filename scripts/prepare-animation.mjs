@@ -50,9 +50,9 @@ function parseObject(raw) {
 }
 
 function requiresMatchingViolinPianoG3(text) {
-  return /\\bviolin\\b/i.test(text) &&
-    /\\bpiano\\b/i.test(text) &&
-    /\\bsame\\s+(?:musical\\s+)?(?:note|pitch)\\b/i.test(text);
+  return /\bviolin\b/i.test(text) &&
+    /\bpiano\b/i.test(text) &&
+    /\bsame\s+(?:musical\s+)?(?:note|pitch)\b/i.test(text);
 }
 
 function validateSamePitchScenePlan(output, topic) {
@@ -63,14 +63,14 @@ function validateSamePitchScenePlan(output, topic) {
     [scene.visual, scene.motion].filter(Boolean).join(" ")
   );
   const violinUsesG3 = sceneTexts.some(text =>
-    /\\bviolin\\b/i.test(text) &&
-    /\\bG3\\b/i.test(text) &&
-    /\\bstring\\b/i.test(text)
+    /\bviolin\b/i.test(text) &&
+    /\bG3\b/i.test(text) &&
+    /\bstring\b/i.test(text)
   );
   const pianoUsesG3 = sceneTexts.some(text =>
-    /\\bpiano\\b/i.test(text) &&
-    /\\bG3\\b/i.test(text) &&
-    /\\b(?:key|hammer|string)\\b/i.test(text)
+    /\bpiano\b/i.test(text) &&
+    /\bG3\b/i.test(text) &&
+    /\b(?:key|hammer|string)\b/i.test(text)
   );
   if (!violinUsesG3 || !pianoUsesG3) {
     throw new Error(
@@ -172,11 +172,11 @@ function validateVisualBibleAndAssets(value) {
   if (/g3|shared g pitch|g string/.test(sourceIssueText) || samePitchComparison) {
     const hasViolinG = value.assets.some(asset =>
       /violin/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /\\bG3\\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
+      /\bG3\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
     );
     const hasPianoG3 = value.assets.some(asset =>
       /piano/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /\\bG3\\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
+      /\bG3\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
     );
     if (!hasViolinG || !hasPianoG3) {
       throw new Error("The reviewed G3 continuity requires distinct violin G-string and piano G3-key assets.");
@@ -750,7 +750,7 @@ function validateCompactShot(value, sceneNumber, assetIds, assets, source) {
   );
   if ((/g3|shared g pitch|g string/.test(sourceIssueText) || samePitchComparison) &&
       [1, 2, 4].includes(sceneNumber) &&
-      !/\\bG3\\b/i.test(JSON.stringify(value))) {
+      !/\bG3\b/i.test(JSON.stringify(value))) {
     throw new Error(label + " must establish or preserve the shared G3 pitch reference.");
   }
 }
