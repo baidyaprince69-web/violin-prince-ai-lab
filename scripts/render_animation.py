@@ -38,7 +38,7 @@ def frame_svg(document, frame):
             if end < 0:
                 continue
             transform = svg[start:end]
-            transform = re.sub(r"translate\\([^)]*\\)", f"translate({x:.2f} {y:.2f})", transform, count=1)
-            transform = re.sub(r"scale\\(([0-9.]+)\\)", lambda match: f"scale({float(match.group(1)) * (0.60 / 0.54):.4f})", transform, count=1)
+            transform = re.sub(r"translate\([^)]*\)", f"translate({x:.2f} {y:.2f})", transform, count=1)
+            transform = re.sub(r"scale\(([0-9.]+)\)", lambda match: f"scale({float(match.group(1)) * (0.60 / 0.54):.4f})", transform, count=1)
             svg = svg[:start] + transform + svg[end:]
     return svg
