@@ -83,9 +83,20 @@ class AnimationRendererTests(unittest.TestCase):
         self.assertIn("piano_g3_key_action", svg)
         self.assertNotIn("HAMMER ACTION", svg)  # No duplicate asset heading beneath the scene title.
         self.assertNotIn("VIOLIN  /  SUSTAINED", svg)  # Prevent a stale violin label over the piano shot.
+        self.assertNotIn("SUSTAINED", svg)
+        self.assertNotIn("PIANO  /  DECAY", svg)
         self.assertIn("L-28 250", svg)  # The hammer is a moving vector object.
         self.assertIn("<polyline", svg)  # The spectrum is rendered as drawn geometry.
 
+    def test_cli_entrypoint_is_deferred_until_after_presentation_fixes(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        suppress_guard = source.index('__name__ = "_violin_prince_renderer_implementation"')
+        execute_source = source.index('exec(compile(_source, str(Path(__file__)), "exec"), globals())')
+        patch_function = source.index("def frame_svg(document, frame):")
+        cli_guard = source.rindex('if __name__ == "__main__":')
+        self.assertLess(suppress_guard, execute_source)
+        self.assertLess(execute_source, patch_function)
+        self.assertLess(patch_function, cli_guard)
     def test_final_comparison_scene_positions_violin_and_piano_side_by_side(self):
         document = fixture_package()
         svg = renderer.frame_svg(document, 437)
