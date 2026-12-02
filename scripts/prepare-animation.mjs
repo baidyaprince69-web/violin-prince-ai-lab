@@ -6,8 +6,8 @@ const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
 const fps = 25;
 const width = 720;
 const height = 1280;
-const sceneFrames = 125;
-const allowedPlatforms = ["kilo", "ovh", "aihorde"];
+const framesPerShot = 125;
+const allowedPlatforms = new Set(["kilo", "ovh", "aihorde"]);
 const preferredModel = "nvidia/nemotron-3.5-super-vl:free";
 const evaluationPath = path.join(runnerTemp, "evaluation.json");
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
@@ -76,9 +76,9 @@ function validateSourceReport(report) {
   return output;
 }
 
-function validatePackage(value, source) {
+function validateVisualBibleAndAssets(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Animation package must be a JSON object.");
+    throw new Error("Visual bible and asset response must be a JSON object.");
   }
   const style = value.visual_bible;
   if (!style || typeof style !== "object") throw new Error("visual_bible is required.");
@@ -98,17 +98,17 @@ function validatePackage(value, source) {
     }
   }
 
-  if (!Array.isArray(value.assets) || value.assets.length < 3 || value.assets.length > 14) {
-    throw new Error("assets must contain 3–14 distinct production assets.");
+  if (!Array.isArray(value.assets) || value.assets.length < 3 || value.assets.length > 9) {
+    throw new Error("assets must contain 3–9 distinct production assets.");
   }
-  const assetIds = new Set();
+  const ids = new Set();
   for (const [index, asset] of value.assets.entries()) {
     const label = "Asset " + (index + 1);
     if (!asset || !/^[a-z][a-z0-9_]{1,47}$/.test(asset.id ?? "")) {
       throw new Error(label + " needs a stable snake_case id.");
     }
-    if (assetIds.has(asset.id)) throw new Error("Duplicate asset id: " + asset.id + ".");
-    assetIds.add(asset.id);
+    if (ids.has(asset.id)) throw new Error("Duplicate asset id: " + asset.id + ".");
+    ids.add(asset.id);
     if (!["character", "prop", "environment", "graphic"].includes(asset.kind)) {
       throw new Error(label + " has an unsupported kind.");
     }
@@ -121,81 +121,107 @@ function validatePackage(value, source) {
       throw new Error(label + " must declare transparent_background.");
     }
   }
+  return ids;
+}
 
-  if (!Array.isArray(value.shots) || value.shots.length !== 4) {
-    throw new Error("shots must contain exactly four shots.");
+function validateShot(value, sceneNumber, assetIds, source) {
+  const label = "Shot " + sceneNumber;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(label + " must be a JSON object.");
   }
-  for (const [index, shot] of value.shots.entries()) {
-    const sceneNumber = index + 1;
-    const startFrame = index * sceneFrames;
-    const endFrame = startFrame + sceneFrames;
-    if (!shot || shot.scene_number !== sceneNumber ||
-        shot.start_frame !== startFrame || shot.end_frame_exclusive !== endFrame) {
-      throw new Error("Shot " + sceneNumber + " must map exactly to frames " + startFrame + "–" + (endFrame - 1) + ".");
-    }
-    if (shot.id !== "shot_0" + sceneNumber) {
-      throw new Error("Shot " + sceneNumber + " must use the stable id shot_0" + sceneNumber + ".");
-    }
-    meaningful(shot.framing, "Shot " + sceneNumber + " framing", 16);
-    meaningful(shot.lighting, "Shot " + sceneNumber + " lighting", 16);
-    meaningful(shot.transition, "Shot " + sceneNumber + " transition", 12);
-    meaningful(shot.image_prompt, "Shot " + sceneNumber + " image_prompt", 45);
-    meaningful(shot.motion_prompt, "Shot " + sceneNumber + " motion_prompt", 45);
+  if (Number(value.scene_number) !== sceneNumber) {
+    throw new Error(label + " returned a mismatched scene_number.");
+  }
+  meaningful(value.framing, label + " framing", 16);
+  meaningful(value.lighting, label + " lighting", 16);
+  meaningful(value.transition, label + " transition", 12);
+  meaningful(value.image_prompt, label + " image_prompt", 35);
+  meaningful(value.motion_prompt, label + " motion_prompt", 35);
 
-    if (!Array.isArray(shot.layers) || shot.layers.length < 2 || shot.layers.length > 8) {
-      throw new Error("Shot " + sceneNumber + " must describe 2–8 composited layers.");
+  if (!Array.isArray(value.layers) || value.layers.length < 2 || value.layers.length > 5) {
+    throw new Error(label + " must contain 2–5 compositing layers.");
+  }
+  for (const [index, layer] of value.layers.entries()) {
+    const layerLabel = label + " layer " + (index + 1);
+    if (!assetIds.has(layer?.asset_id)) {
+      throw new Error(layerLabel + " references an unknown asset.");
     }
-    for (const [layerIndex, layer] of shot.layers.entries()) {
-      const label = "Shot " + sceneNumber + " layer " + (layerIndex + 1);
-      if (!assetIds.has(layer?.asset_id)) throw new Error(label + " references an unknown asset.");
-      numberInRange(layer.depth, 0, 1000, label + " depth");
-      numberInRange(layer.position?.x, 0, 1, label + " position.x");
-      numberInRange(layer.position?.y, 0, 1, label + " position.y");
-      numberInRange(layer.scale, 0.05, 5, label + " scale");
-    }
+    numberInRange(layer.depth, 0, 1000, layerLabel + " depth");
+    numberInRange(layer.position?.x, 0, 1, layerLabel + " position.x");
+    numberInRange(layer.position?.y, 0, 1, layerLabel + " position.y");
+    numberInRange(layer.scale, 0.05, 5, layerLabel + " scale");
+  }
 
-    if (!Array.isArray(shot.motion_beats) || shot.motion_beats.length < 1 || shot.motion_beats.length > 5) {
-      throw new Error("Shot " + sceneNumber + " must contain 1–5 timed motion direction beats.");
+  if (!Array.isArray(value.motion_beats) || value.motion_beats.length < 1 || value.motion_beats.length > 3) {
+    throw new Error(label + " must contain 1–3 timed motion beats.");
+  }
+  const frameStart = (sceneNumber - 1) * framesPerShot;
+  const frameEnd = frameStart + framesPerShot;
+  for (const [index, beat] of value.motion_beats.entries()) {
+    const beatLabel = label + " motion beat " + (index + 1);
+    if (!assetIds.has(beat?.target_asset_id)) throw new Error(beatLabel + " targets an unknown asset.");
+    if (!Number.isInteger(beat.start_frame) || !Number.isInteger(beat.end_frame) ||
+        beat.start_frame < frameStart || beat.end_frame > frameEnd ||
+        beat.end_frame <= beat.start_frame) {
+      throw new Error(beatLabel + " must stay inside frames " + frameStart + "–" + (frameEnd - 1) + ".");
     }
-    for (const [beatIndex, beat] of shot.motion_beats.entries()) {
-      const label = "Shot " + sceneNumber + " motion beat " + (beatIndex + 1);
-      if (!assetIds.has(beat?.target_asset_id)) throw new Error(label + " targets an unknown asset.");
-      if (!Number.isInteger(beat.start_frame) || !Number.isInteger(beat.end_frame) ||
-          beat.start_frame < startFrame || beat.end_frame > endFrame ||
-          beat.end_frame <= beat.start_frame) {
-        throw new Error(label + " has an invalid frame interval.");
+    meaningful(beat.action, beatLabel + " action", 16);
+    if (!["linear", "ease_in", "ease_out", "ease_in_out", "hold", "spring"].includes(beat.easing)) {
+      throw new Error(beatLabel + " uses an unsupported easing value.");
+    }
+  }
+
+  const camera = value.camera_move;
+  if (!camera || typeof camera !== "object") throw new Error(label + " camera_move is required.");
+  for (const endpoint of ["from", "to"]) {
+    for (const field of ["x", "y", "z", "roll_deg"]) {
+      const coordinate = camera[endpoint]?.[field];
+      if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) {
+        throw new Error(label + " camera " + endpoint + "." + field + " must be numeric.");
       }
-      meaningful(beat.action, label + " action", 16);
-      if (!["linear", "ease_in", "ease_out", "ease_in_out", "hold", "spring"].includes(beat.easing)) {
-        throw new Error(label + " uses an unsupported easing value.");
-      }
     }
-
-    const camera = shot.camera_move;
-    if (!camera || typeof camera !== "object") throw new Error("Shot " + sceneNumber + " camera_move is required.");
-    for (const endpoint of ["from", "to"]) {
-      const point = camera[endpoint];
-      for (const field of ["x", "y", "z", "roll_deg"]) {
-        if (typeof point?.[field] !== "number" || !Number.isFinite(point[field])) {
-          throw new Error("Shot " + sceneNumber + " camera " + endpoint + "." + field + " must be numeric.");
-        }
-      }
-    }
-    if (!["linear", "ease_in", "ease_out", "ease_in_out"].includes(camera.easing)) {
-      throw new Error("Shot " + sceneNumber + " camera easing is unsupported.");
-    }
+  }
+  if (!["linear", "ease_in", "ease_out", "ease_in_out"].includes(camera.easing)) {
+    throw new Error(label + " camera easing is unsupported.");
   }
 
-  if (!Array.isArray(value.continuity_fixes)) {
-    throw new Error("continuity_fixes must be an array.");
+  // Carry the review's concrete shared-pitch correction into both early instrument shots.
+  const sourceIssueText = JSON.stringify([
+    source.quality_review.issues ?? [],
+    source.quality_review.suggested_fixes ?? [],
+  ]).toLowerCase();
+  if (sceneNumber === 1 || sceneNumber === 2) {
+    if (/g3|shared g pitch|g string/.test(sourceIssueText)) {
+      const shotText = JSON.stringify(value).toLowerCase();
+      if (!/(g3|shared g|g-string|g string|open g)/.test(shotText)) {
+        throw new Error(label + " must establish the shared G3 pitch referenced by the quality review.");
+      }
+    }
   }
-  if ((source.quality_review.issues ?? []).length > 0 && value.continuity_fixes.length === 0) {
-    throw new Error("The animation direction must carry forward the source review's continuity fixes.");
-  }
-  for (const [index, fix] of value.continuity_fixes.entries()) {
-    meaningful(fix?.source_issue, "Continuity fix " + (index + 1) + " source_issue", 8);
-    meaningful(fix?.implemented_fix, "Continuity fix " + (index + 1) + " implemented_fix", 12);
-  }
+
+  return {
+    id: "shot_0" + sceneNumber,
+    scene_number: sceneNumber,
+    start_frame: frameStart,
+    end_frame_exclusive: frameEnd,
+    framing: value.framing.trim(),
+    layers: value.layers,
+    motion_beats: value.motion_beats,
+    camera_move: camera,
+    lighting: value.lighting.trim(),
+    transition: value.transition.trim(),
+    image_prompt: value.image_prompt.trim(),
+    motion_prompt: value.motion_prompt.trim(),
+  };
+}
+
+function makeContinuityFixes(source) {
+  const issues = source.quality_review.issues ?? [];
+  const fixes = source.quality_review.suggested_fixes ?? [];
+  return issues.map((issue, index) => ({
+    source_issue: String(issue),
+    implemented_fix: String(fixes[index] ?? "Address this review note in the corresponding shot before any render is considered."),
+  }));
 }
 
 function writeMarkdown(manifest, report) {
@@ -204,8 +230,7 @@ function writeMarkdown(manifest, report) {
     "",
     "- **Status:** " + report.status,
     "- **Source topic:** " + report.topic,
-    "- **Director model:** " + (report.modelId ?? "not completed"),
-    "- **Verified route:** " + (report.routedVia ?? "not confirmed"),
+    "- **Director calls:** " + (report.subtaskResults?.length ?? 0) + " small requests",
     "- **Canvas:** " + width + "×" + height + " at " + fps + " fps",
     "- **Timeline:** 20 seconds / 500 frames",
     "- **Assets:** " + (manifest?.assets?.length ?? 0),
@@ -216,7 +241,8 @@ function writeMarkdown(manifest, report) {
     lines.push("## Visual direction", "", manifest.visual_bible.visual_style, "");
     lines.push("## Asset library", "");
     for (const asset of manifest.assets) {
-      lines.push("### " + asset.id + " — " + asset.name, "", "- **Kind:** " + asset.kind,
+      lines.push("### " + asset.id + " — " + asset.name, "",
+        "- **Kind:** " + asset.kind,
         "- **Depth:** " + asset.depth_default,
         "- **Continuity:** " + asset.continuity_lock,
         "", asset.generation_prompt, "");
@@ -235,17 +261,26 @@ function writeMarkdown(manifest, report) {
     }
     lines.push("## Continuity fixes", "");
     for (const fix of manifest.continuity_fixes) {
-      lines.push("- **Source issue:** " + fix.source_issue, "  **Implemented direction:** " + fix.implemented_fix);
+      lines.push("- **Source issue:** " + fix.source_issue,
+        "  **Implemented direction:** " + fix.implemented_fix);
     }
     lines.push("", "## Production constraints", "",
       "- Use the supplied narration exactly as the voiceover source; do not synthesize a replacement voice.",
       "- Use only creator-recorded violin audio already approved for the production project.",
       "- Use the creator-approved Violin Prince character asset if one is included; do not invent or redesign the presenter.",
       "- Place typography directly over the animated scene; do not use subtitle cards or text-box panels.",
-      "- This is a production handoff package, not a rendered or approved video.",
-      "");
+      "- This is a production handoff package, not a rendered or approved video.", "");
   }
   if (report.error) lines.push("## Error", "", report.error, "");
+  if (Array.isArray(report.subtaskResults) && report.subtaskResults.length) {
+    lines.push("## Director request log", "");
+    for (const item of report.subtaskResults) {
+      lines.push("- **" + item.taskId + ":** " + item.status +
+        (item.modelId ? " via " + item.routedVia : "") +
+        (item.error ? " — " + item.error : ""));
+    }
+    lines.push("");
+  }
   fs.writeFileSync(outputMarkdown, lines.join("\n"), { mode: 0o600 });
 }
 
@@ -267,103 +302,34 @@ const apiKey = fs.existsSync(apiKeyPath) ? fs.readFileSync(apiKeyPath, "utf8").t
 if (!apiKey.startsWith("freellmapi-")) throw new Error("Temporary inference key is missing or invalid.");
 
 const directModels = costPolicy.allowedKiloModels.filter(id => id !== "kilo-auto/free");
-const candidates = [
+if (directModels.length < 1) throw new Error("No direct zero-priced Kilo model candidates are available.");
+const orderedModels = [
   ...directModels.filter(id => id === preferredModel),
   ...directModels.filter(id => id !== preferredModel),
-  "auto",
 ];
-if (candidates.length < 2) throw new Error("No direct zero-priced Kilo model candidates are available.");
-
+const maxDirectCandidates = Math.min(4, orderedModels.length);
+const continuityFixes = makeContinuityFixes(source);
 const report = {
   status: "failed",
   topic: evaluation.topic,
-  requestedModels: candidates,
+  architecture: "split-visual-bible-and-four-shot-calls",
   costPolicy: "keyless-only",
   personalProviderKeysIncluded: false,
+  requestedDirectModels: orderedModels.slice(0, maxDirectCandidates),
   canvas: { width, height, fps, duration_seconds: 20, total_frames: 500 },
   production_approval: false,
+  subtaskResults: [],
   startedAt: new Date().toISOString(),
 };
 
 const systemPrompt =
   "You are the senior animation director and technical art director for Violin Prince. " +
-  "Translate the supplied approved-for-planning four-scene direction into a production-facing, renderer-neutral 2.5D scene package. " +
-  "This is visual production design, not a verification task. Make specific creative decisions. " +
-  "Design layered environments and separately addressable assets so a real 2.5D compositor can animate parallax, camera depth, and scene elements. " +
-  "Use original visual concepts only. Never imitate named creators or copyrighted characters. Do not invent a replacement design for the Violin Prince presenter; use a creator-approved asset only if explicitly available in the supplied plan. " +
-  "Keep the four-scene story, narration meaning, and five-second timing. Apply the quality review's continuity fixes rather than repeating its mistakes. " +
-  "Use a premium cinematic 2.5D look, strong depth separation, tactile materials, motivated lighting, and restrained, intentional color. " +
-  "Typography belongs directly over the scene; do not design card panels, subtitle boxes, or UI tiles. " +
-  "Return one JSON object only, with no markdown or explanation.";
+  "Return only one compact JSON object for the assigned subtask. No markdown, preamble, hidden reasoning, or extra commentary. " +
+  "Make concrete, production-usable creative decisions. Design original cinematic 2.5D imagery with separately addressable assets, physical depth, motivated lighting and controlled camera motion. " +
+  "Do not imitate named creators or copyrighted characters. Do not invent or redesign the Violin Prince presenter; include a character asset only if creator-approved source material is explicitly available. " +
+  "Typography must sit directly over the animated scene: never design subtitle cards, text boxes, UI tiles, or panels.";
 
-const userPrompt = [
-  "Create a renderer-neutral 2.5D ANIMATION PRODUCTION PACKAGE for this Violin Prince short.",
-  "Canvas is portrait 720×1280, 25 fps, exactly 20 seconds and 500 frames.",
-  "The four source scenes map exactly as follows: Scene 1 frames 0–124; Scene 2 frames 125–249; Scene 3 frames 250–374; Scene 4 frames 375–499. Use end_frame_exclusive values 125, 250, 375, and 500.",
-  "Create 3–14 reusable assets with stable snake_case IDs. Keep background plates, foreground props, instruments, mechanisms, and graphic elements separately addressable wherever useful for parallax and animation. Every asset needs a detailed generation_prompt that describes one clean asset, its angle/materials/lighting, and whether it needs a transparent background.",
-  "Create exactly four shots, one per source scene. Every shot needs 2–8 layers referencing the asset IDs; each layer uses normalized x/y positions from 0 to 1, a positive scale, and depth from 0 to 1000. Include timed motion_beats with valid target asset IDs and frame intervals inside the shot. These are intended creative directions for downstream animation, not test results.",
-  "Give each shot a numeric camera_move with from/to x, y, z, roll_deg and an easing value. Include framing, lighting, transition, a detailed still-image generation prompt, and a separate motion/video generation prompt.",
-  "Carry the review's issues and suggested_fixes into continuity_fixes. In particular, if the plan mentions G3 and a violin G string in the final scene, establish that shared G pitch in the earlier instrument scenes.",
-  "Do not output narration audio, synthetic voice, music, final video, production approval, or claims that assets have been generated. The script will attach the fixed creator constraints and approval status.",
-  "Return exactly this JSON shape:",
-  JSON.stringify({
-    visual_bible: {
-      visual_style: "string",
-      palette: [{ name: "string", hex: "#RRGGBB", usage: "string" }],
-      lighting_language: "string",
-      depth_language: "string",
-      camera_language: "string",
-      typography_language: "string"
-    },
-    assets: [{
-      id: "snake_case",
-      kind: "character|prop|environment|graphic",
-      name: "string",
-      description: "string",
-      depth_default: 500,
-      transparent_background: true,
-      generation_prompt: "string",
-      continuity_lock: "string"
-    }],
-    shots: [{
-      id: "shot_01",
-      scene_number: 1,
-      start_frame: 0,
-      end_frame_exclusive: 125,
-      framing: "string",
-      layers: [{ asset_id: "one_asset_id", depth: 500, position: { x: 0.5, y: 0.5 }, scale: 1 }],
-      motion_beats: [{
-        start_frame: 0,
-        end_frame: 100,
-        target_asset_id: "one_asset_id",
-        action: "string",
-        easing: "ease_in_out"
-      }],
-      camera_move: {
-        from: { x: 0, y: 0, z: 1000, roll_deg: 0 },
-        to: { x: 0, y: 0, z: 900, roll_deg: 0 },
-        easing: "ease_in_out"
-      },
-      lighting: "string",
-      transition: "string",
-      image_prompt: "string",
-      motion_prompt: "string"
-    }],
-    continuity_fixes: [{ source_issue: "string", implemented_fix: "string" }]
-  }, null, 2),
-  "",
-  "SOURCE PLAN:",
-  JSON.stringify({
-    topic: evaluation.topic,
-    title: source.title,
-    hook: source.hook,
-    narration: source.narration,
-    scenes: source.scenes,
-    quality_review: source.quality_review,
-  })
-].join("\n");
-
-async function sendModel(modelId, maxTokens) {
+async function requestOneModel(taskId, prompt, modelId, maxTokens) {
   const response = await fetch(baseUrl + "/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -374,12 +340,12 @@ async function sendModel(modelId, maxTokens) {
       model: modelId,
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
+        { role: "user", content: prompt },
       ],
       max_tokens: maxTokens,
-      temperature: 0.25,
+      temperature: 0.2,
     }),
-    signal: AbortSignal.timeout(100_000),
+    signal: AbortSignal.timeout(70_000),
   });
   const raw = await response.text();
   let data;
@@ -391,18 +357,21 @@ async function sendModel(modelId, maxTokens) {
   if (!response.ok) {
     const error = new Error("HTTP " + response.status + ": " + (data?.error?.message ?? "unknown gateway error"));
     error.status = response.status;
+    error.retryAfter = response.headers.get("retry-after");
     throw error;
   }
+
   const routedVia = response.headers.get("x-routed-via");
   if (!routedVia) throw new Error("Response did not include X-Routed-Via.");
   const [platform, ...modelParts] = routedVia.split("/");
   const routedModel = modelParts.join("/");
-  if (!allowedPlatforms.includes(String(platform).trim().toLowerCase())) {
-    throw new Error("Keyless route guard rejected upstream: " + routedVia);
+  if (!allowedPlatforms.has(String(platform).trim().toLowerCase())) {
+    throw new Error("Keyless route guard rejected upstream: " + routedVia + ".");
   }
   if (modelId !== "auto" && routedModel !== modelId) {
     throw new Error("Pinned model " + modelId + " routed unexpectedly to " + routedVia + ".");
   }
+
   const choice = data?.choices?.[0];
   const responseText = choice?.message?.content;
   if (typeof responseText !== "string" || !responseText.trim()) {
@@ -414,70 +383,184 @@ async function sendModel(modelId, maxTokens) {
     throw error;
   }
   if (!["stop", "end_turn"].includes(choice?.finish_reason)) {
-    throw new Error("Animation Director did not finish naturally; finish_reason was " + String(choice?.finish_reason ?? "missing") + ".");
+    throw new Error("Animation Director did not finish naturally; finish_reason was " +
+      String(choice?.finish_reason ?? "missing") + ".");
   }
-  const parsed = parseObject(responseText);
-  validatePackage(parsed, source);
   return {
-    parsed,
+    value: parseObject(responseText),
     routedVia,
     routedModel,
-    usage: data.usage ?? null,
     finishReason: choice.finish_reason,
+    usage: data.usage ?? null,
   };
 }
 
-let manifest = null;
-let lastError = null;
-const attempts = [];
-for (const modelId of candidates) {
-  let maxTokens = 4800;
-  let expandedRetryUsed = false;
-  while (true) {
-    try {
-      console.log("Animation Director requesting " + modelId + " with max_tokens=" + maxTokens + ".");
-      const result = await sendModel(modelId, maxTokens);
-      manifest = result.parsed;
-      report.status = "success";
-      report.modelId = modelId;
-      report.routedVia = result.routedVia;
-      report.routedModel = result.routedModel;
-      report.usage = result.usage;
-      report.finishReason = result.finishReason;
-      report.attempts = attempts.concat([{
-        modelId, status: "success", maxTokens, routedVia: result.routedVia,
-        finishReason: result.finishReason, usage: result.usage,
-      }]);
-      report.completedAt = new Date().toISOString();
-      break;
-    } catch (error) {
-      lastError = error;
-      attempts.push({
-        modelId,
-        status: "failed",
-        maxTokens,
-        error: error.message,
-        httpStatus: Number.isInteger(error.status) ? error.status : null,
-      });
-      console.log("Animation Director model " + modelId + " failed: " + error.message);
-      if (error.truncated && !expandedRetryUsed) {
-        expandedRetryUsed = true;
-        maxTokens = 6000;
-        console.log("Retrying the same model once with max_tokens=6000.");
-        continue;
+async function runSubtask(taskId, prompt, maxTokens, validator, rotation) {
+  const direct = [];
+  for (let offset = 0; offset < maxDirectCandidates; offset += 1) {
+    direct.push(orderedModels[(rotation + offset) % orderedModels.length]);
+  }
+  const candidates = [...new Set([...direct, "auto"])];
+  const attempts = [];
+
+  for (const modelId of candidates) {
+    let budget = maxTokens;
+    let expandedRetryUsed = false;
+    while (true) {
+      try {
+        console.log("Animation Director " + taskId + " requesting " + modelId +
+          " with max_tokens=" + budget + ".");
+        const result = await requestOneModel(taskId, prompt, modelId, budget);
+        validator(result.value);
+        const success = {
+          taskId,
+          status: "success",
+          modelId,
+          routedVia: result.routedVia,
+          finishReason: result.finishReason,
+          maxTokens: budget,
+          usage: result.usage,
+          attemptCount: attempts.length + 1,
+          attempts,
+        };
+        report.subtaskResults.push(success);
+        return result.value;
+      } catch (error) {
+        const attempt = {
+          modelId,
+          maxTokens: budget,
+          status: "failed",
+          error: error.message,
+          httpStatus: Number.isInteger(error.status) ? error.status : null,
+        };
+        attempts.push(attempt);
+        console.log("Animation Director " + taskId + " / " + modelId + " failed: " + error.message);
+
+        // A 429 is a cooldown signal. Do not hammer the same pinned route; move to another
+        // independently verified free model. A different model cannot be reached through a pinned request.
+        if (Number(error.status) === 429) break;
+
+        // Retry one truncated subtask once with a modest budget increase, not a much larger
+        // monolithic document. Then advance to the next independent model candidate.
+        if (error.truncated && !expandedRetryUsed) {
+          expandedRetryUsed = true;
+          budget = Math.min(budget + 400, 2_000);
+          console.log("Retrying " + taskId + " once with max_tokens=" + budget + ".");
+          continue;
+        }
+        break;
       }
-      break;
     }
   }
-  if (manifest) break;
+
+  const detail = {
+    taskId,
+    status: "failed",
+    attempts,
+    error: attempts.length
+      ? attempts[attempts.length - 1].error
+      : "No approved model candidates were available.",
+  };
+  report.subtaskResults.push(detail);
+  throw new Error(taskId + " failed after " + attempts.length + " bounded attempts: " + detail.error);
 }
-if (!manifest) {
-  report.error = lastError?.message ?? "All approved animation-director model routes failed.";
-  report.attempts = attempts;
+
+function globalPrompt() {
+  return [
+    "TASK: create only the shared VISUAL BIBLE and reusable ASSET LIBRARY for a 20-second portrait 2.5D violin explainer.",
+    "Keep this response compact. Use 4–7 assets only. Do not create any shot plans, scene prompts, narration, or camera paths here.",
+    "The visual bible must contain visual_style, palette (2–4 {name, hex, usage} values), lighting_language, depth_language, camera_language, typography_language.",
+    "Every asset must have id (snake_case), kind (character/prop/environment/graphic), name, description, depth_default (0–1000), transparent_background (boolean), generation_prompt, continuity_lock.",
+    "Keep asset descriptions and generation prompts specific but concise. Use assets that can be reused across several shots. Use isolated instrument elements and distinct background/foreground layers where useful.",
+    "Do not create a character/presenter asset unless creator-approved character source material is explicitly present below.",
+    "Do not place typography inside cards or panels. Typography is direct-on-scene.",
+    "Return exactly one JSON object with keys visual_bible and assets. All fields must contain finished content.",
+    "Source topic: " + evaluation.topic,
+    "Source narration: " + source.narration,
+    "Source scenes (summaries): " + JSON.stringify(source.scenes.map(scene => ({
+      scene_number: scene.scene_number,
+      visual: String(scene.visual).slice(0, 260),
+      motion: String(scene.motion).slice(0, 180),
+    }))),
+  ].join("\n");
+}
+
+function shotPrompt(sceneNumber, visualBible, assets) {
+  const scene = source.scenes[sceneNumber - 1];
+  const startFrame = (sceneNumber - 1) * framesPerShot;
+  const endFrame = startFrame + framesPerShot;
+  const review = source.quality_review;
+  const sourceFixes = continuityFixes.map(item => ({
+    issue: item.source_issue,
+    fix: item.implemented_fix,
+  }));
+  const pitchInstruction = (sceneNumber === 1 || sceneNumber === 2) &&
+    /g3|shared g pitch|g string/i.test(JSON.stringify(sourceFixes))
+    ? "CRITICAL CONTINUITY FIX: establish the shared G3 pitch in this early instrument scene. Scene 1 should make the violin's G string / G3 reference visible directly on the string or as floating typography over the image (never a text card). Scene 2 should establish the matching G3 piano key/struck string. This must be clear before Scene 4 refers to G3."
+    : "";
+
+  return [
+    "TASK: direct ONLY Scene " + sceneNumber + " of a four-shot 2.5D animation.",
+    "This is one small output, not the full production package. Return one concise JSON object only.",
+    "Exact timeline: 25 fps, start_frame=" + startFrame + ", end_frame_exclusive=" + endFrame +
+      ". The shot lasts exactly five seconds.",
+    "Use only these existing asset IDs: " + JSON.stringify(assets.map(asset => asset.id)) + ". Never invent an asset ID.",
+    "Keep these shared look rules: " + JSON.stringify(visualBible) + ".",
+    "Source narration for alignment: " + source.narration,
+    "Original scene direction: " + JSON.stringify({
+      visual: scene.visual,
+      motion: scene.motion,
+      camera: scene.camera,
+      lighting: scene.lighting,
+      transition: scene.transition,
+    }),
+    "Quality review issues: " + JSON.stringify(review.issues ?? []) +
+      ". Suggested fixes: " + JSON.stringify(review.suggested_fixes ?? []) + ".",
+    pitchInstruction,
+    "Create 2–4 layers. Each layer: asset_id, depth (0–1000), position {x,y} normalized 0–1, scale (0.05–5).",
+    "Create 1–2 motion_beats only. Each has absolute start_frame and end_frame (end-exclusive) fully inside this shot, target_asset_id, concise observable action, easing (linear/ease_in/ease_out/ease_in_out/hold/spring).",
+    "camera_move: numeric from/to objects each containing x,y,z,roll_deg and easing (linear/ease_in/ease_out/ease_in_out).",
+    "Also return framing, lighting, transition, image_prompt, motion_prompt. Keep each prompt focused and no more than 70 words.",
+    "Avoid static-slideshow directions: every shot needs visible continuous animation, layered depth/parallax, and at least one motivated camera or object movement.",
+    "Do not direct synthetic voice, replacement music, or a new presenter. Do not mention a production approval.",
+    "Return exactly these keys: scene_number, framing, layers, motion_beats, camera_move, lighting, transition, image_prompt, motion_prompt.",
+    "scene_number must be " + sceneNumber + "."
+  ].filter(Boolean).join("\n");
+}
+
+let visualBible = null;
+let assets = null;
+const shots = [];
+
+try {
+  const globalResult = await runSubtask(
+    "visual_bible_and_assets",
+    globalPrompt(),
+    1800,
+    value => validateVisualBibleAndAssets(value),
+    0
+  );
+  visualBible = globalResult.visual_bible;
+  assets = globalResult.assets;
+  const assetIds = validateVisualBibleAndAssets(globalResult);
+
+  for (let sceneNumber = 1; sceneNumber <= 4; sceneNumber += 1) {
+    const prompt = shotPrompt(sceneNumber, visualBible, assets);
+    const shotResult = await runSubtask(
+      "scene_" + sceneNumber,
+      prompt,
+      1300,
+      value => validateShot(value, sceneNumber, assetIds, source),
+      sceneNumber % orderedModels.length
+    );
+    shots.push(validateShot(shotResult, sceneNumber, assetIds, source));
+  }
+} catch (error) {
+  report.error = error.message;
   report.completedAt = new Date().toISOString();
   fs.writeFileSync(outputJson, JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
   writeMarkdown(null, report);
-  throw new Error(report.error);
+  throw error;
 }
 
 const packageDocument = {
@@ -494,10 +577,10 @@ const packageDocument = {
     total_frames: 500,
     aspect_ratio: "9:16",
   },
-  visual_bible: manifest.visual_bible,
-  assets: manifest.assets,
-  shots: manifest.shots,
-  continuity_fixes: manifest.continuity_fixes,
+  visual_bible: visualBible,
+  assets,
+  shots,
+  continuity_fixes: continuityFixes,
   creative_constraints: {
     typography: "Place animated typography directly over the scene; no subtitle cards or text-box panels.",
     voiceover: "Use the supplied narration and the existing approved private voice workflow; do not synthesize a replacement voice in the AI Lab.",
@@ -515,17 +598,19 @@ const packageDocument = {
     suggested_fixes: source.quality_review.suggested_fixes ?? [],
   },
   model_provenance: {
-    requested_alias: report.modelId,
-    routed_via: report.routedVia,
     zero_cost_mode: "keyless-only",
     personal_provider_keys_included: false,
-    usage: report.usage,
+    subtasks: report.subtaskResults,
   },
 };
+report.status = "success";
+report.completedAt = new Date().toISOString();
+report.assetCount = assets.length;
+report.shotCount = shots.length;
+report.totalFrames = 500;
+report.production_approval = false;
 fs.writeFileSync(outputJson, JSON.stringify(packageDocument, null, 2) + "\n", { mode: 0o600 });
-report.assetCount = packageDocument.assets.length;
-report.shotCount = packageDocument.shots.length;
-report.totalFrames = packageDocument.project.total_frames;
 writeMarkdown(packageDocument, report);
-console.log("2.5D animation production package created: " + packageDocument.assets.length + " assets, " + packageDocument.shots.length + " shots, 500 frames.");
-console.log("This package is a renderer handoff only; no media was generated and no production approval was granted.");
+console.log("2.5D animation production package created: " + assets.length +
+  " assets, " + shots.length + " separately directed shots, 500 frames.");
+console.log("Five small Director calls were assembled locally. No media was rendered and no production approval was granted.");
