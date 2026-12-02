@@ -63,46 +63,34 @@ function visualBibleAndAssets() {
   };
 }
 
-function shotDirection(sceneNumber, invalidFrame = false) {
-  const start = (sceneNumber - 1) * 125;
-  const end = start + 125;
+function shotDirection(sceneNumber, invalidCamera = false) {
   const primaryAsset = sceneNumber === 2 || sceneNumber === 4 ? "piano_g_key" : "violin_g_string";
-  const pitch = sceneNumber === 1
-    ? "A fine G3 glyph floats directly beside the vibrating violin G string, with no card or panel."
+  const continuity = sceneNumber === 1
+    ? "Establish the shared G3 pitch on the violin G string, directly over the scene."
     : sceneNumber === 2
-      ? "The piano G3 key is visibly identified by a small direct-on-scene G3 mark, matching Scene 1."
-      : "The amber violin and cyan piano harmonic signatures remain spatially consistent.";
+      ? "Establish the matching shared G3 pitch on the piano key."
+      : sceneNumber === 4
+        ? "Reuse the exact shared G3 pitch marker from Scenes 1 and 2."
+        : "Preserve the amber violin and cyan piano harmonic identities.";
   return {
     scene_number: sceneNumber,
-    framing: "Layered close-up composition with clear foreground and background separation.",
-    layers: [
-      { asset_id: "studio_depth", depth: 900, position: { x: 0.5, y: 0.5 }, scale: 1 },
-      { asset_id: primaryAsset, depth: 450, position: { x: 0.5, y: 0.52 }, scale: 1.1 }
-    ],
-    motion_beats: [{
-      start_frame: start,
-      end_frame: invalidFrame && sceneNumber === 3 ? end + 1 : start + 100,
-      target_asset_id: primaryAsset,
-      action: "The instrument element moves continuously while a visible vibration animation develops.",
-      easing: "ease_in_out"
-    }],
-    camera_move: {
-      from: { x: 0, y: 0, z: 1000, roll_deg: 0 },
-      to: { x: 0.1, y: -0.05, z: 900, roll_deg: 0 },
-      easing: "ease_in_out"
-    },
-    lighting: "Warm motivated key lighting with restrained cool edge separation.",
-    transition: "A match movement carries the subject into the next shot.",
-    image_prompt: "Create a rich cinematic 2.5D layered shot with tactile instrument surfaces, physically coherent proportions and controlled studio lighting.",
-    motion_prompt: "Animate the specified instrument action with stable object identity, continuous controlled movement, layered parallax, and the required continuity cue: " + pitch
+    primary_asset_id: primaryAsset,
+    secondary_asset_id: "studio_depth",
+    framing: "Layered macro composition with the focal instrument clearly separated from the background.",
+    action: "The focal instrument element moves continuously while its vibration visibly develops.",
+    camera_move: invalidCamera && sceneNumber === 3 ? "unsupported" : "push_in",
+    lighting: "Warm motivated key light with a restrained cyan edge and detailed shadows.",
+    transition: "A match movement carries the instrument into the next shot.",
+    image_prompt: "Create a tactile cinematic 2.5D instrument close-up with physical proportions, layered studio depth, warm wood and controlled highlights.",
+    motion_prompt: "Animate the instrument action continuously with stable geometry, visible vibration, foreground separation and parallax.",
+    continuity_cue: continuity
   };
-}
-
-async function runScenario({
+}async function runScenario({
   routePlatform = "kilo",
   invalidFrame = false,
   truncateFirstTask = false,
-  rateLimitFirstTask = false
+  rateLimitFirstTask = false,
+  failScene1 = false
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
   const requests = [];
@@ -133,6 +121,17 @@ async function runScenario({
       });
       response.end(JSON.stringify({
         choices: [{ finish_reason: "length", message: { role: "assistant", content: '{"visual_bible":' } }]
+      }));
+      return;
+    }
+
+    if (failScene1 && taskId === "scene_1") {
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "x-routed-via": routePlatform + "/" + routedModel
+      });
+      response.end(JSON.stringify({
+        choices: [{ finish_reason: "length", message: { role: "assistant", content: '{"scene_number":1' } }]
       }));
       return;
     }
@@ -199,7 +198,9 @@ async function runScenario({
     } catch {
       // The script writes a compact failure report when the provider response is rejected.
     }
-    return { exitCode, stdout, stderr, requests, report, manifest };
+    let markdown = "";
+    try { markdown = await readFile(path.join(temp, "animation-package.md"), "utf8"); } catch {}
+    return { exitCode, stdout, stderr, requests, report, manifest, markdown };
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(temp, { recursive: true, force: true });
@@ -212,7 +213,7 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.requests.length, 5, "one visual bible plus four individual shot requests");
   assert.equal(result.requests[0].model, preferredModel);
   assert.equal(result.requests[0].max_tokens, 1800);
-  assert.ok(result.requests.slice(1).every(request => request.max_tokens === 1300));
+  assert.ok(result.requests.slice(1).every(request => request.max_tokens === 800));
   assert.ok(result.requests[1].messages[1].content.includes("shared G3 pitch"));
   assert.ok(result.requests[2].messages[1].content.includes("shared G3 pitch"));
   assert.ok(result.requests.every(request => request.messages[0].content.includes("subtitle cards")));
@@ -223,6 +224,10 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.project.total_frames, 500);
   assert.equal(result.report.assets.length, 4);
   assert.equal(result.report.shots.length, 4);
+  for (const shot of result.report.shots) {
+    assert.equal(shot.motion_beats.length, 2);
+    assert.ok(shot.motion_beats.every(beat => beat.start_frame >= shot.start_frame && beat.end_frame <= shot.end_frame_exclusive));
+  }
   assert.deepEqual(
     result.report.shots.map(shot => [shot.start_frame, shot.end_frame_exclusive]),
     [[0,125],[125,250],[250,375],[375,500]]
@@ -240,10 +245,10 @@ test("Animation Director rejects an upstream outside the approved keyless provid
   assert.equal(result.report.production_approval, false);
 });
 
-test("Animation Director rejects motion beats that cross the scene frame boundary", async () => {
+test("Animation Director rejects an unsupported compact camera preset", async () => {
   const result = await runScenario({ invalidFrame: true });
   assert.equal(result.exitCode, 1);
-  assert.match(result.report.error, /Shot 3 motion beat 1 must stay inside frames 250–374/);
+  assert.match(result.report.error, /Scene 3 camera_move uses an unsupported preset/);
   assert.equal(result.report.production_approval, false);
 });
 
@@ -254,6 +259,17 @@ test("Animation Director retries a truncated small subtask once with a modest to
   assert.equal(result.requests[1].max_tokens, 2000);
   assert.equal(result.requests.length, 6);
   assert.equal(result.report.shots.length, 4);
+});
+
+test("Animation Director preserves the completed visual bible and assets if a later shot fails", async () => {
+  const result = await runScenario({ failScene1: true });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.report.status, "failed");
+  assert.ok(result.report.partial.visual_bible.visual_style.length > 30);
+  assert.equal(result.report.partial.assets.length, 4);
+  assert.equal(result.report.partial.shots.length, 0);
+  assert.match(result.markdown, /## Asset library/);
+  assert.match(result.markdown, /scene_1 failed/);
 });
 
 test("Animation Director advances to a different model after a pinned-model rate limit", async () => {
