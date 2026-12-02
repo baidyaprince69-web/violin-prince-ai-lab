@@ -67,7 +67,8 @@ When the source topic compares a violin and piano playing the same note, the pac
 
 - Violin: open G3 string.
 - Piano: matching G3 key.
-- Scene descriptions and generated asset cues must explicitly identify G3.
+- The spoken narration, scene descriptions and generated asset cues must explicitly identify G3.
+- The narration must say that both instruments play G3; omitting the note name fails validation.
 - A violin G-string reference paired with piano Middle C/C4 is a mismatch and must fail validation.
 
 This is a content-integrity check, not a visual-style preference. The source-scene validator, Animation Director asset validator, and shot validator all enforce it before a package can be accepted.
