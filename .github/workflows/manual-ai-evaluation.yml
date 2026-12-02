@@ -147,20 +147,21 @@ jobs:
           set -euo pipefail
           IMAGE="ghcr.io/tashfeenahmed/freellmapi:latest"
           pulled=false
-          for attempt in 1 2 3 4; do
-            echo "Pulling FreeLLMAPI image (attempt ${attempt}/4)..."
+          for attempt in 1 2 3 4 5 6 7 8; do
+            echo "Pulling FreeLLMAPI image (attempt ${attempt}/8)..."
             if docker pull "$IMAGE"; then
               pulled=true
               break
             fi
-            if [ "$attempt" -lt 4 ]; then
-              delay=$((attempt * 5))
+            if [ "$attempt" -lt 8 ]; then
+              delay=$((attempt * 10))
+              if [ "$delay" -gt 45 ]; then delay=45; fi
               echo "Registry transfer failed; retrying in ${delay}s."
               sleep "$delay"
             fi
           done
           if [ "$pulled" != true ]; then
-            echo "::error::FreeLLMAPI image pull failed after four attempts."
+            echo "::error::FreeLLMAPI image pull failed after eight bounded attempts."
             exit 1
           fi
           ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
