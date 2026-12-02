@@ -97,11 +97,12 @@ try {
     },
     body: JSON.stringify({
       model: requestedAlias,
-      max_tokens: 192,
+      max_tokens: 512,
       temperature: 0.2,
+      system: "You are a concise music-science explainer. Return exactly one clear, complete sentence answering the user's question. Do not include analysis, reasoning, a preamble, headings, lists, or markdown.",
       messages: [{
         role: "user",
-        content: "In one concise sentence, explain why a violin bow can sustain a note.",
+        content: "In one concise sentence, explain why a violin bow can sustain a note. Output only the sentence.",
       }],
     }),
     signal: AbortSignal.timeout(100_000),
@@ -126,21 +127,32 @@ try {
     throw new Error("Cost guard rejected unapproved upstream route: " + routedVia);
   }
 
+  report.routedVia = routedVia;
+  report.routedPlatform = routedPlatform;
+  report.gatewayModel = typeof data.model === "string" ? data.model : null;
+  report.stopReason = data.stop_reason ?? null;
+  report.usage = data.usage ?? null;
+
   const textContent = Array.isArray(data.content)
     ? data.content.filter(block => block?.type === "text" && typeof block.text === "string")
         .map(block => block.text.trim()).filter(Boolean).join("\n")
     : "";
+  report.responseText = textContent;
   if (data.type !== "message" || data.role !== "assistant" || !textContent) {
     throw new Error("Gateway returned an invalid Anthropic message envelope or empty text response.");
   }
+  if (data.stop_reason !== "end_turn") {
+    throw new Error("Anthropic response did not finish naturally; stop_reason was " + String(data.stop_reason ?? "missing") + ".");
+  }
+  if (/^\s*(?:here(?:'s| is)\s+(?:a\s+)?(?:thinking process|reasoning|analysis)|(?:analysis|reasoning)\s*:)/i.test(textContent)) {
+    throw new Error("Anthropic response included an off-task reasoning preamble instead of the requested answer.");
+  }
+  const responseWords = textContent.split(/\s+/).filter(Boolean);
+  if (/[\\r\\n]/.test(textContent) || responseWords.length > 45) {
+    throw new Error("Anthropic response was not one concise sentence (maximum 45 words).");
+  }
 
   report.status = "success";
-  report.routedVia = routedVia;
-  report.routedPlatform = routedPlatform;
-  report.gatewayModel = typeof data.model === "string" ? data.model : null;
-  report.responseText = textContent;
-  report.stopReason = data.stop_reason ?? null;
-  report.usage = data.usage ?? null;
   report.fallbackAttempts = response.headers.get("x-fallback-attempts");
   report.fallbackTrail = response.headers.get("x-fallback-trail");
   report.completedAt = new Date().toISOString();
