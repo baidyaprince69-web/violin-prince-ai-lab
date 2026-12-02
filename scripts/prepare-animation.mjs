@@ -8,7 +8,6 @@ const width = 720;
 const height = 1280;
 const framesPerShot = 125;
 const allowedPlatforms = new Set(["kilo", "ovh", "aihorde"]);
-const preferredModel = "nvidia/nemotron-3.5-super-vl:free";
 const evaluationPath = path.join(runnerTemp, "evaluation.json");
 const runtimePath = path.join(runnerTemp, "freellmapi-runtime.json");
 const apiKeyPath = path.join(runnerTemp, "freellmapi-api-key.txt");
@@ -122,7 +121,7 @@ function validateVisualBibleAndAssets(value) {
     else focalAssetCount += 1;
     meaningful(asset.name, label + " name", 3);
     meaningful(asset.cue, label + " cue", 18);
-    if (asset.cue.trim().split(/\\s+/).length > 14) {
+    if (asset.cue.trim().split(/\s+/).length > 14) {
       throw new Error(label + " cue must stay within 14 words.");
     }
   }
