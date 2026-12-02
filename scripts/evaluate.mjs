@@ -245,6 +245,9 @@ const stages = [
       "Topic: " + topic + "\n" +
       "Topic brief: " + JSON.stringify(context.research_brief) + "\n\n" +
       "Write a natural 20–24-second narration of 38–56 spoken words with a strong first-three-second hook. Use only the focused idea. Be clear and conversational. Do not add unsupported technical claims. " +
+      (requiresMatchingViolinPianoG3(topic)
+        ? "SAME-PITCH ACCURACY: explicitly name G3 in the spoken narration. State that the violin open G3 string and the piano G3 key play the same pitch; do not describe the piano as Middle C/C4. "
+        : "") +
       "Return one JSON object with keys title (short specific title), hook (the exact opening words), narration (the complete 38–56-word voiceover), and facts_to_verify (claims needing independent checking). " +
       "Every value must be actual finished content, not instructions, labels, or placeholders. Do not include scene directions.",
     validate: value => {
@@ -254,6 +257,9 @@ const stages = [
       const narration = requireMeaningfulString(value.narration, "Narration", 80);
       const words = narration.split(/\s+/).filter(Boolean).length;
       if (words < 30 || words > 65) throw new Error("Narration must contain 30–65 words; received " + words + ".");
+      if (requiresMatchingViolinPianoG3(topic) && !/\bG3\b/i.test(narration)) {
+        throw new Error("Same-note violin/piano narration must explicitly identify the shared G3 pitch.");
+      }
       if (!Array.isArray(value.facts_to_verify)) throw new Error("Narration must include facts_to_verify.");
       value.facts_to_verify.forEach((claim, index) => requireMeaningfulString(claim, "Narration fact to verify " + (index + 1), 12));
     },
