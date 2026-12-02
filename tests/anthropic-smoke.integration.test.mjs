@@ -154,7 +154,7 @@ test("Anthropic smoke test rejects off-task reasoning preambles", async () => {
 
 test("Anthropic smoke test rejects long multi-line output", async () => {
   const result = await runScenario({
-    responseText: "First line.\\nSecond line with much more detail than a concise one-sentence answer should contain."
+    responseText: ["First line.", "Second line with more detail than a concise one-sentence answer should contain."].join("\n")
   });
   assert.equal(result.exitCode, 1);
   assert.match(result.report.error, /one concise sentence/);
