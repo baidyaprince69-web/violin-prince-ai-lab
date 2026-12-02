@@ -82,9 +82,16 @@ class AnimationRendererTests(unittest.TestCase):
         self.assertIn("PIANO / G3", svg)
         self.assertIn("piano_g3_key_action", svg)
         self.assertNotIn("HAMMER ACTION", svg)  # No duplicate asset heading beneath the scene title.
+        self.assertNotIn("VIOLIN  /  SUSTAINED", svg)  # Prevent a stale violin label over the piano shot.
         self.assertIn("L-28 250", svg)  # The hammer is a moving vector object.
         self.assertIn("<polyline", svg)  # The spectrum is rendered as drawn geometry.
 
+    def test_final_comparison_scene_positions_violin_and_piano_side_by_side(self):
+        document = fixture_package()
+        svg = renderer.frame_svg(document, 437)
+        self.assertIn('data-asset="violin_open_g3_string" transform="translate(194.40 704.00)', svg)
+        self.assertIn('data-asset="piano_g3_key_action" transform="translate(525.60 704.00)', svg)
+        self.assertIn("scale(0.6218)", svg)  # Larger final instruments remain visible side-by-side.
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg is required for MP4 integration test")
     def test_renders_verified_h264_fragment_across_scene_boundary(self):
         document = fixture_package()
