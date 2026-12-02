@@ -32,7 +32,9 @@ jobs:
           node --check scripts/bootstrap.mjs
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate-anthropic.mjs
+          node --check tests/anthropic-smoke.integration.test.mjs
           node --test tests/pipeline.integration.test.mjs
+          node --test tests/anthropic-smoke.integration.test.mjs
 
       - name: Create ephemeral keyless gateway configuration
         run: node scripts/bootstrap.mjs
