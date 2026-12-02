@@ -511,6 +511,11 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   const payloadEnd = reviewPrompt.indexOf("\n\n", payloadStart);
   assert.ok(payloadStart >= 0 && payloadEnd > payloadStart, "review prompt should contain a compact JSON payload");
   const reviewPayload = JSON.parse(reviewPrompt.slice(payloadStart, payloadEnd));
+  assert.ok(
+    reviewPrompt.includes('{"narration_visual_alignment":"string","continuity_summary":"string","timing_summary":"string","issues":[],"continuity_notes":["one concrete note"],"facts_to_verify":["one unresolved factual claim"],"suggested_fixes":[]}'),
+    "review prompt must show the reviewer that all four list fields are JSON arrays"
+  );
+  assert.match(reviewPrompt, /Preserve all four array fields as JSON arrays/);
   assert.equal(reviewPayload.scenes.length, 4);
   assert.ok(reviewPayload.scenes.every(scene =>
     scene.visual.length <= 220 &&
