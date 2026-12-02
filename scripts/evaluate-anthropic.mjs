@@ -1,0 +1,159 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const baseUrl = process.env.FREELLMAPI_BASE_URL ?? "http://127.0.0.1:3001";
+const runnerTemp = process.env.RUNNER_TEMP ?? process.cwd();
+const allowedPlatforms = ["kilo", "ovh", "aihorde"];
+const requestedAlias = "claude-sonnet-4-5";
+const outputJson = path.join(runnerTemp, "anthropic-compatibility-report.json");
+const outputMarkdown = path.join(runnerTemp, "anthropic-compatibility-report.md");
+
+function readJson(filePath, label) {
+  if (!fs.existsSync(filePath)) throw new Error("Missing " + label + ".");
+  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+}
+
+const runtime = readJson(path.join(runnerTemp, "freellmapi-runtime.json"), "temporary gateway runtime");
+const config = readJson(path.join(runnerTemp, "freellmapi-config.json"), "temporary gateway config");
+const apiKeyPath = path.join(runnerTemp, "freellmapi-api-key.txt");
+if (!fs.existsSync(apiKeyPath)) throw new Error("Missing temporary FreeLLMAPI inference key.");
+const apiKey = fs.readFileSync(apiKeyPath, "utf8").trim();
+if (!apiKey.startsWith("freellmapi-")) throw new Error("Temporary inference key has an invalid format.");
+
+const costPolicy = runtime.costPolicy;
+if (
+  costPolicy?.mode !== "keyless-only" ||
+  costPolicy.personalProviderKeysIncluded !== false ||
+  !Array.isArray(costPolicy.allowedPlatforms) ||
+  [...costPolicy.allowedPlatforms].sort().join(",") !== [...allowedPlatforms].sort().join(",")
+) {
+  throw new Error("Zero-cost safeguards are missing or invalid; refusing the Anthropic-compatible request.");
+}
+
+const configuredKeys = Array.isArray(config.keys) ? config.keys : [];
+if (
+  configuredKeys.length !== allowedPlatforms.length ||
+  configuredKeys.map(item => item?.platform).sort().join(",") !== [...allowedPlatforms].sort().join(",") ||
+  configuredKeys.some(item => Object.prototype.hasOwnProperty.call(item, "key"))
+) {
+  throw new Error("Gateway contains an unapproved or keyed provider; refusing the request.");
+}
+
+const expectedModels = costPolicy.allowedKiloModels;
+const configuredModels = Array.isArray(config.models) ? config.models : [];
+if (
+  !Array.isArray(expectedModels) ||
+  expectedModels.length < 1 ||
+  !expectedModels.includes("kilo-auto/free") ||
+  configuredModels.length !== expectedModels.length ||
+  configuredModels.some(item => item?.platform !== "kilo" || typeof item?.modelId !== "string") ||
+  [...configuredModels.map(item => item.modelId)].sort().join(",") !== [...expectedModels].sort().join(",")
+) {
+  throw new Error("Gateway models do not match the verified zero-priced Kilo allowlist.");
+}
+
+const report = {
+  test: "FreeLLMAPI Anthropic Messages API compatibility",
+  requestedAlias,
+  note: "The Claude-style alias is routed to the free model pool. This test does not use or claim access to Anthropic-hosted Claude.",
+  zeroCostPolicy: "keyless-only",
+  allowedProviders: allowedPlatforms,
+  configuredModelCount: configuredModels.length,
+  status: "failed",
+  startedAt: new Date().toISOString(),
+};
+
+function writeReport() {
+  fs.writeFileSync(outputJson, JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
+  const lines = [
+    "# Anthropic-compatible FreeLLMAPI smoke test",
+    "",
+    "- **Status:** " + report.status,
+    "- **Requested alias:** " + report.requestedAlias,
+    "- **Actual routed upstream:** " + (report.routedVia ?? "not confirmed"),
+    "- **Routed model reported by gateway:** " + (report.gatewayModel ?? "not reported"),
+    "- **Elapsed:** " + (report.elapsedMs == null ? "not available" : report.elapsedMs + " ms"),
+    "- **Stop reason:** " + (report.stopReason ?? "not reported"),
+    "- **Zero-cost policy:** " + report.zeroCostPolicy,
+    "- **Allowed providers:** " + report.allowedProviders.join(", "),
+    "",
+    "> The Claude-style model name is a gateway alias, not proof that Anthropic's own Claude model answered.",
+    "",
+  ];
+  if (report.responseText) lines.push("## Response", "", report.responseText, "");
+  if (report.error) lines.push("## Error", "", report.error, "");
+  if (report.usage) lines.push("## Usage", "", "```json", JSON.stringify(report.usage, null, 2), "```", "");
+  fs.writeFileSync(outputMarkdown, lines.join("\n"), { mode: 0o600 });
+}
+
+try {
+  const started = Date.now();
+  const response = await fetch(baseUrl + "/v1/messages", {
+    method: "POST",
+    headers: {
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model: requestedAlias,
+      max_tokens: 192,
+      temperature: 0.2,
+      messages: [{
+        role: "user",
+        content: "In one concise sentence, explain why a violin bow can sustain a note.",
+      }],
+    }),
+    signal: AbortSignal.timeout(100_000),
+  });
+  report.elapsedMs = Date.now() - started;
+  const raw = await response.text();
+  let data;
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error("Gateway returned non-JSON HTTP " + response.status + ".");
+  }
+  if (!response.ok) {
+    const message = data?.error?.message ?? data?.error?.type ?? "unknown gateway error";
+    throw new Error("Anthropic Messages API returned HTTP " + response.status + ": " + message);
+  }
+
+  const routedVia = response.headers.get("x-routed-via");
+  if (!routedVia) throw new Error("Response did not include X-Routed-Via; the actual upstream cannot be verified.");
+  const routedPlatform = routedVia.split("/")[0].trim().toLowerCase();
+  if (!allowedPlatforms.includes(routedPlatform)) {
+    throw new Error("Cost guard rejected unapproved upstream route: " + routedVia);
+  }
+
+  const textContent = Array.isArray(data.content)
+    ? data.content.filter(block => block?.type === "text" && typeof block.text === "string")
+        .map(block => block.text.trim()).filter(Boolean).join("\n")
+    : "";
+  if (data.type !== "message" || data.role !== "assistant" || !textContent) {
+    throw new Error("Gateway returned an invalid Anthropic message envelope or empty text response.");
+  }
+
+  report.status = "success";
+  report.routedVia = routedVia;
+  report.routedPlatform = routedPlatform;
+  report.gatewayModel = typeof data.model === "string" ? data.model : null;
+  report.responseText = textContent;
+  report.stopReason = data.stop_reason ?? null;
+  report.usage = data.usage ?? null;
+  report.fallbackAttempts = response.headers.get("x-fallback-attempts");
+  report.fallbackTrail = response.headers.get("x-fallback-trail");
+  report.completedAt = new Date().toISOString();
+  writeReport();
+
+  console.log("Anthropic-compatible API request succeeded.");
+  console.log("Requested alias: " + requestedAlias);
+  console.log("Verified upstream: " + routedVia);
+  console.log("Elapsed: " + report.elapsedMs + " ms");
+  console.log("The routed upstream is from the approved keyless provider allowlist.");
+} catch (error) {
+  report.error = error instanceof Error ? error.message : String(error);
+  report.completedAt = new Date().toISOString();
+  writeReport();
+  throw error;
+}
