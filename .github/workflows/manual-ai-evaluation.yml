@@ -7,6 +7,13 @@ on:
       - "tests/**"
       - ".github/workflows/manual-ai-evaluation.yml"
       - ".github/workflows/validate-lab.yml"
+  # Live provider tests can be dispatched by updating one dedicated marker file.
+  # Ordinary code pushes never spend provider quota.
+  push:
+    branches:
+      - "feat/2p5d-animation-package"
+    paths:
+      - ".github/triggers/live-evaluation.txt"
   workflow_dispatch:
     inputs:
       topic:
@@ -59,11 +66,11 @@ jobs:
 
   evaluate:
     name: Start temporary gateway and compare models
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
-      EVALUATION_TOPIC: ${{ inputs.topic }}
+      EVALUATION_TOPIC: ${{ inputs.topic || 'Why does a violin and piano sound different when playing the same note?' }}
       FREELLMAPI_BASE_URL: http://127.0.0.1:3001
 
     steps:
@@ -159,7 +166,7 @@ jobs:
   anthropic-smoke:
     name: Test Claude-style alias through FreeLLMAPI
     needs: evaluate
-    if: always() && github.event_name == 'workflow_dispatch'
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
