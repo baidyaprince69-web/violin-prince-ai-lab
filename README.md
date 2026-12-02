@@ -58,7 +58,7 @@ Pull requests are validated by a local-only job in the existing `Manual FreeLLMA
 4. Enter a violin topic, or keep the default.
 5. Start the run.
 
-The workflow is manual only. It does not run on every push and does not publish anything.
+The live workflow can be started in either of two ways: use **Actions → Manual FreeLLMAPI model evaluation → Run workflow**, or update the dedicated `.github/triggers/live-evaluation.txt` marker on the `feat/2p5d-animation-package` branch. Only that marker path triggers a live run on push; ordinary code commits do not spend provider quota. The workflow never publishes anything.
 
 ## Read the report
 
