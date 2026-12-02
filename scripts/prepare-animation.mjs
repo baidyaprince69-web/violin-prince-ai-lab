@@ -172,11 +172,13 @@ function validateVisualBibleAndAssets(value) {
   if (/g3|shared g pitch|g string/.test(sourceIssueText) || samePitchComparison) {
     const hasViolinG = value.assets.some(asset =>
       /violin/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /\bG3\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
+      /\bG3\b/i.test(asset.cue) &&
+      !/middle\s+c|\bC4\b/i.test(asset.cue)
     );
     const hasPianoG3 = value.assets.some(asset =>
       /piano/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /\bG3\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
+      /\bG3\b/i.test(asset.cue) &&
+      !/middle\s+c|\bC4\b/i.test(asset.cue)
     );
     if (!hasViolinG || !hasPianoG3) {
       throw new Error("The reviewed G3 continuity requires distinct violin G-string and piano G3-key assets.");
