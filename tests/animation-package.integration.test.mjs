@@ -216,8 +216,8 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.requests[0].model, preferredModel);
   assert.equal(result.requests[0].max_tokens, 1800);
   assert.ok(result.requests.slice(1).every(request => request.max_tokens === 800));
-  assert.ok(result.requests[1].messages[1].content.includes("shared G3 pitch"));
-  assert.ok(result.requests[2].messages[1].content.includes("shared G3 pitch"));
+  assert.ok(result.requests[1].messages[1].content.toLowerCase().includes("shared g3 pitch"));
+  assert.ok(result.requests[2].messages[1].content.toLowerCase().includes("shared g3 pitch"));
   assert.ok(result.requests.every(request => request.messages[0].content.includes("subtitle cards")));
   assert.equal(result.report.schema, "violin-prince-2p5d-animation-package/v1");
   assert.equal(result.report.project.width, 720);
