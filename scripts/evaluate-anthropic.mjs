@@ -148,7 +148,7 @@ try {
     throw new Error("Anthropic response included an off-task reasoning preamble instead of the requested answer.");
   }
   const responseWords = textContent.split(/\s+/).filter(Boolean);
-  if (/[\\r\\n]/.test(textContent) || responseWords.length > 45) {
+  if (textContent.includes("\n") || textContent.includes("\r") || responseWords.length > 45) {
     throw new Error("Anthropic response was not one concise sentence (maximum 45 words).");
   }
 
