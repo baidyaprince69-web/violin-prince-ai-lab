@@ -1,0 +1,2 @@
+Live AI evaluation trigger marker.
+This file is the only push path that starts the paid/quota-consuming live evaluation workflow.
