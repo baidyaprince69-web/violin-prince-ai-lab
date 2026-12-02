@@ -58,6 +58,9 @@ function requiresMatchingViolinPianoG3(text) {
 function validateSamePitchScenePlan(output, topic) {
   const premise = String(topic ?? "") + " " + String(output?.narration ?? "");
   if (!requiresMatchingViolinPianoG3(premise)) return;
+  if (!/\bG3\b/i.test(String(output?.narration ?? ""))) {
+    throw new Error("Same-note violin/piano narration must explicitly name the shared G3 pitch before animation direction begins.");
+  }
   const scenes = Array.isArray(output.scenes) ? output.scenes : [];
   const sceneTexts = scenes.map(scene =>
     [scene.visual, scene.motion].filter(Boolean).join(" ")
