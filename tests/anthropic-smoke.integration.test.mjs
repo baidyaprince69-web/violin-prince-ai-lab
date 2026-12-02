@@ -10,7 +10,12 @@ import test from "node:test";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = path.join(repoRoot, "scripts", "evaluate-anthropic.mjs");
 
-async function runScenario({ routedVia = "kilo/mock-model", omitRouteHeader = false } = {}) {
+async function runScenario({
+  routedVia = "kilo/mock-model",
+  omitRouteHeader = false,
+  stopReason = "end_turn",
+  responseText = "A bow continuously transfers energy to the string, sustaining its vibration."
+} = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-anthropic-smoke-"));
   let observedRequest = null;
   const server = createServer(async (request, response) => {
@@ -31,8 +36,8 @@ async function runScenario({ routedVia = "kilo/mock-model", omitRouteHeader = fa
       type: "message",
       role: "assistant",
       model: "mock-upstream-model",
-      content: [{ type: "text", text: "A bow continuously transfers energy to the string, sustaining its vibration." }],
-      stop_reason: "end_turn",
+      content: [{ type: "text", text: responseText }],
+      stop_reason: stopReason,
       usage: { input_tokens: 24, output_tokens: 16 },
     }));
   });
@@ -105,6 +110,8 @@ test("Anthropic smoke test sends the Claude-style alias and accepts only an appr
   assert.equal(result.observedRequest.apiKey, "freellmapi-mock-key");
   assert.equal(result.observedRequest.anthropicVersion, "2023-06-01");
   assert.equal(result.observedRequest.body.model, "claude-sonnet-4-5");
+  assert.equal(result.observedRequest.body.max_tokens, 512);
+  assert.match(result.observedRequest.body.system, /exactly one clear, complete sentence/i);
   assert.equal(result.report.status, "success");
   assert.equal(result.report.routedVia, "kilo/mock-model");
   assert.equal(result.report.routedPlatform, "kilo");
@@ -123,5 +130,33 @@ test("Anthropic smoke test fails closed when the upstream route header is missin
   const result = await runScenario({ omitRouteHeader: true });
   assert.equal(result.exitCode, 1);
   assert.match(result.report.error, /did not include X-Routed-Via/);
+  assert.equal(result.report.status, "failed");
+});
+
+
+test("Anthropic smoke test rejects a response truncated at max_tokens", async () => {
+  const result = await runScenario({ stopReason: "max_tokens" });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /did not finish naturally/);
+  assert.equal(result.report.status, "failed");
+  assert.equal(result.report.stopReason, "max_tokens");
+  assert.equal(result.report.routedPlatform, "kilo");
+});
+
+test("Anthropic smoke test rejects off-task reasoning preambles", async () => {
+  const result = await runScenario({
+    responseText: "Here's a thinking process: first analyze the question. A bow transfers energy to the string."
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /off-task reasoning preamble/);
+  assert.equal(result.report.status, "failed");
+});
+
+test("Anthropic smoke test rejects long multi-line output", async () => {
+  const result = await runScenario({
+    responseText: "First line.\\nSecond line with much more detail than a concise one-sentence answer should contain."
+  });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /one concise sentence/);
   assert.equal(result.report.status, "failed");
 });
