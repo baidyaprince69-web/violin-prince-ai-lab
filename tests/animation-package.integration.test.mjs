@@ -10,6 +10,7 @@ import test from "node:test";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = path.join(repoRoot, "scripts", "prepare-animation.mjs");
 const preferredModel = "nvidia/nemotron-3.5-super-vl:free";
+const secondModel = "vendor/other-free:free";
 
 function sourceEvaluation() {
   return {
@@ -40,44 +41,7 @@ function sourceEvaluation() {
   };
 }
 
-function productionPackage({ invalidFrame = false } = {}) {
-  const assets = [
-    { id: "violin_body", kind: "prop", name: "Violin body", description: "A finely crafted violin body with natural varnished maple and spruce details.", depth_default: 540, transparent_background: true, generation_prompt: "Isolated three-quarter view of a finely crafted violin body, natural maple flame, spruce top, realistic varnish, cinematic studio lighting, no bow, no text, transparent background.", continuity_lock: "Keep violin shape and amber varnish consistent in every shot." },
-    { id: "piano_body", kind: "prop", name: "Piano mechanism", description: "A refined grand piano string and hammer mechanism with visible mechanical detail.", depth_default: 520, transparent_background: true, generation_prompt: "Isolated grand piano action mechanism, hammer, string and soundboard detail, physically plausible wood and metal construction, cinematic close-up, no text, transparent background.", continuity_lock: "Keep the same piano hammer, string and wood finish across shots." },
-    { id: "studio_depth", kind: "environment", name: "Instrument studio", description: "A layered dark instrument studio with atmospheric depth and tactile surfaces.", depth_default: 900, transparent_background: false, generation_prompt: "Portrait cinematic instrument studio environment, dark tactile acoustic surfaces, gentle atmospheric depth, subtle practical highlights, uncluttered negative space, no text or logos.", continuity_lock: "Maintain the same studio architecture and lighting direction." },
-    { id: "spectrum_lines", kind: "graphic", name: "Harmonic spectrum", description: "A clean set of harmonic frequency lines for a visual comparison.", depth_default: 400, transparent_background: true, generation_prompt: "Isolated elegant harmonic spectrum line graphic with clear spaced horizontal frequency bands, warm and cool light, clean transparent background, no labels, no letters, no numbers.", continuity_lock: "Use the same line thickness and amber/cyan palette whenever the spectrum returns." }
-  ];
-  const shots = [0, 1, 2, 3].map(index => {
-    const start = index * 125;
-    const end = start + 125;
-    return {
-      id: "shot_0" + (index + 1),
-      scene_number: index + 1,
-      start_frame: start,
-      end_frame_exclusive: invalidFrame && index === 2 ? end + 1 : end,
-      framing: "Layered close-up composition with clear foreground and background separation.",
-      layers: [
-        { asset_id: "studio_depth", depth: 900, position: { x: 0.5, y: 0.5 }, scale: 1 },
-        { asset_id: index % 2 === 0 ? "violin_body" : "piano_body", depth: 450, position: { x: 0.5, y: 0.52 }, scale: 1.1 }
-      ],
-      motion_beats: [{
-        start_frame: start,
-        end_frame: start + 100,
-        target_asset_id: index % 2 === 0 ? "violin_body" : "piano_body",
-        action: "The instrument element follows a carefully staged scene action.",
-        easing: "ease_in_out"
-      }],
-      camera_move: {
-        from: { x: 0, y: 0, z: 1000, roll_deg: 0 },
-        to: { x: 0.1, y: -0.05, z: 900, roll_deg: 0 },
-        easing: "ease_in_out"
-      },
-      lighting: "Warm motivated key lighting with restrained cool edge separation.",
-      transition: "A match movement carries the subject into the next shot.",
-      image_prompt: "Create a rich cinematic 2.5D layered shot with tactile instrument surfaces, physically coherent proportions and controlled studio lighting.",
-      motion_prompt: "Animate the specified instrument action with stable object identity, continuous controlled movement, layered parallax and a restrained cinematic camera move."
-    };
-  });
+function visualBibleAndAssets() {
   return {
     visual_bible: {
       visual_style: "Premium cinematic 2.5D instrument animation with tactile materials and dimensional layered compositions.",
@@ -90,34 +54,104 @@ function productionPackage({ invalidFrame = false } = {}) {
       camera_language: "Measured macro moves and smooth transitions that preserve spatial orientation.",
       typography_language: "Place typography directly over the animated scene without card panels or subtitle boxes."
     },
-    assets,
-    shots,
-    continuity_fixes: [{
-      source_issue: "Scene 4 introduces G3 and a violin G string without an earlier shared-pitch setup.",
-      implemented_fix: "Establish the shared G reference in Scenes 1 and 2, then retain it through the final comparison."
-    }]
+    assets: [
+      { id: "violin_g_string", kind: "prop", name: "Violin G string", description: "A detailed isolated violin string and bridge segment with warm maple materials and a visible vibration path.", depth_default: 540, transparent_background: true, generation_prompt: "Isolated close-up of the violin G string and bridge segment, accurate string placement, warm maple texture, controlled studio lighting, transparent background.", continuity_lock: "Preserve the same G string gauge, bridge location and amber lighting in every shot." },
+      { id: "piano_g_key", kind: "prop", name: "Piano G3 key", description: "A close-up piano G3 key and corresponding hammer-string mechanism with realistic wood and felt detail.", depth_default: 520, transparent_background: true, generation_prompt: "Isolated macro view of piano G3 key action, hammer and corresponding string, plausible wood and felt, cool edge light, transparent background.", continuity_lock: "Keep the same G3 key and hammer position when revisited." },
+      { id: "studio_depth", kind: "environment", name: "Instrument studio", description: "A layered dark instrument studio with atmospheric depth and tactile acoustic surfaces.", depth_default: 900, transparent_background: false, generation_prompt: "Portrait cinematic instrument studio environment, dark tactile acoustic surfaces, gentle atmospheric depth, subtle practical highlights, uncluttered negative space, no text or logos.", continuity_lock: "Maintain the same studio architecture and lighting direction." },
+      { id: "spectrum_lines", kind: "graphic", name: "Harmonic spectrum", description: "A clean set of harmonic frequency lines for a visual comparison between sustained and decaying sound.", depth_default: 400, transparent_background: true, generation_prompt: "Isolated elegant harmonic spectrum line graphic with clean separated frequency bands, warm amber and cool cyan light, transparent background, no panels or labels.", continuity_lock: "Use consistent line thickness and the shared amber/cyan palette." }
+    ]
   };
 }
 
-async function runScenario({ routedVia = "kilo/" + preferredModel, invalidFrame = false } = {}) {
+function shotDirection(sceneNumber, invalidFrame = false) {
+  const start = (sceneNumber - 1) * 125;
+  const end = start + 125;
+  const primaryAsset = sceneNumber === 2 || sceneNumber === 4 ? "piano_g_key" : "violin_g_string";
+  const pitch = sceneNumber === 1
+    ? "A fine G3 glyph floats directly beside the vibrating violin G string, with no card or panel."
+    : sceneNumber === 2
+      ? "The piano G3 key is visibly identified by a small direct-on-scene G3 mark, matching Scene 1."
+      : "The amber violin and cyan piano harmonic signatures remain spatially consistent.";
+  return {
+    scene_number: sceneNumber,
+    framing: "Layered close-up composition with clear foreground and background separation.",
+    layers: [
+      { asset_id: "studio_depth", depth: 900, position: { x: 0.5, y: 0.5 }, scale: 1 },
+      { asset_id: primaryAsset, depth: 450, position: { x: 0.5, y: 0.52 }, scale: 1.1 }
+    ],
+    motion_beats: [{
+      start_frame: start,
+      end_frame: invalidFrame && sceneNumber === 3 ? end + 1 : start + 100,
+      target_asset_id: primaryAsset,
+      action: "The instrument element moves continuously while a visible vibration animation develops.",
+      easing: "ease_in_out"
+    }],
+    camera_move: {
+      from: { x: 0, y: 0, z: 1000, roll_deg: 0 },
+      to: { x: 0.1, y: -0.05, z: 900, roll_deg: 0 },
+      easing: "ease_in_out"
+    },
+    lighting: "Warm motivated key lighting with restrained cool edge separation.",
+    transition: "A match movement carries the subject into the next shot.",
+    image_prompt: "Create a rich cinematic 2.5D layered shot with tactile instrument surfaces, physically coherent proportions and controlled studio lighting.",
+    motion_prompt: "Animate the specified instrument action with stable object identity, continuous controlled movement, layered parallax, and the required continuity cue: " + pitch
+  };
+}
+
+async function runScenario({
+  routePlatform = "kilo",
+  invalidFrame = false,
+  truncateFirstTask = false,
+  rateLimitFirstTask = false
+} = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
-  let requestBody = null;
+  const requests = [];
+  let firstTaskAttemptHandled = false;
   const server = createServer(async (request, response) => {
     let raw = "";
     for await (const chunk of request) raw += chunk;
-    requestBody = raw ? JSON.parse(raw) : {};
+    const body = raw ? JSON.parse(raw) : {};
+    requests.push(body);
+    const userPrompt = body.messages?.[1]?.content ?? "";
+    const globalTask = userPrompt.includes("shared VISUAL BIBLE and reusable ASSET LIBRARY");
+    const sceneMatch = userPrompt.match(/TASK: direct ONLY Scene ([1-4])/);
+    const taskId = globalTask ? "visual_bible_and_assets" : "scene_" + (sceneMatch?.[1] ?? "unknown");
+    const requestedModel = body.model;
+    const routedModel = requestedModel === "auto" ? preferredModel : requestedModel;
+
+    if (!firstTaskAttemptHandled && taskId === "visual_bible_and_assets" && rateLimitFirstTask) {
+      firstTaskAttemptHandled = true;
+      response.writeHead(429, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "mock rate limit" } }));
+      return;
+    }
+    if (!firstTaskAttemptHandled && taskId === "visual_bible_and_assets" && truncateFirstTask) {
+      firstTaskAttemptHandled = true;
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "x-routed-via": routePlatform + "/" + routedModel
+      });
+      response.end(JSON.stringify({
+        choices: [{ finish_reason: "length", message: { role: "assistant", content: '{"visual_bible":' } }]
+      }));
+      return;
+    }
+
     response.writeHead(200, {
       "content-type": "application/json",
-      "x-routed-via": routedVia
+      "x-routed-via": routePlatform + "/" + routedModel
     });
+    const output = globalTask
+      ? visualBibleAndAssets()
+      : shotDirection(Number(sceneMatch?.[1] ?? 1), invalidFrame);
     response.end(JSON.stringify({
       id: "chatcmpl_mock_animation",
-      model: preferredModel,
+      model: routedModel,
       choices: [{
         finish_reason: "stop",
-        message: { role: "assistant", content: JSON.stringify(productionPackage({ invalidFrame })) }
+        message: { role: "assistant", content: JSON.stringify(output) }
       }],
-      usage: { prompt_tokens: 700, completion_tokens: 1900, total_tokens: 2600 }
+      usage: { prompt_tokens: 450, completion_tokens: globalTask ? 850 : 650, total_tokens: globalTask ? 1300 : 1100 }
     }));
   });
 
@@ -128,7 +162,7 @@ async function runScenario({ routedVia = "kilo/" + preferredModel, invalidFrame 
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
         allowedPlatforms: ["kilo", "ovh", "aihorde"],
-        allowedKiloModels: [preferredModel, "vendor/other-free:free", "kilo-auto/free"]
+        allowedKiloModels: [preferredModel, secondModel, "kilo-auto/free"]
       }
     }), { mode: 0o600 });
     await writeFile(path.join(temp, "freellmapi-api-key.txt"), "freellmapi-mock-key", { mode: 0o600 });
@@ -165,20 +199,23 @@ async function runScenario({ routedVia = "kilo/" + preferredModel, invalidFrame 
     } catch {
       // The script writes a compact failure report when the provider response is rejected.
     }
-    return { exitCode, stdout, stderr, requestBody, report, manifest };
+    return { exitCode, stdout, stderr, requests, report, manifest };
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(temp, { recursive: true, force: true });
   }
 }
 
-test("Animation Director creates a renderer-neutral 2.5D package from a completed five-stage plan", async () => {
+test("Animation Director makes five bounded calls and assembles a validated 2.5D package", async () => {
   const result = await runScenario();
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
-  assert.equal(result.requestBody.model, preferredModel);
-  assert.equal(result.requestBody.max_tokens, 4800);
-  assert.match(result.requestBody.messages[0].content, /renderer-neutral 2\.5D scene package/i);
-  assert.match(result.requestBody.messages[0].content, /subtitle boxes|card panels/i);
+  assert.equal(result.requests.length, 5, "one visual bible plus four individual shot requests");
+  assert.equal(result.requests[0].model, preferredModel);
+  assert.equal(result.requests[0].max_tokens, 1800);
+  assert.ok(result.requests.slice(1).every(request => request.max_tokens === 1300));
+  assert.ok(result.requests[1].messages[1].content.includes("shared G pitch"));
+  assert.ok(result.requests[2].messages[1].content.includes("shared G pitch"));
+  assert.ok(result.requests.every(request => request.messages[0].content.includes("subtitle cards")));
   assert.equal(result.report.schema, "violin-prince-2p5d-animation-package/v1");
   assert.equal(result.report.project.width, 720);
   assert.equal(result.report.project.height, 1280);
@@ -186,8 +223,10 @@ test("Animation Director creates a renderer-neutral 2.5D package from a complete
   assert.equal(result.report.project.total_frames, 500);
   assert.equal(result.report.assets.length, 4);
   assert.equal(result.report.shots.length, 4);
-  assert.equal(result.report.shots[3].start_frame, 375);
-  assert.equal(result.report.shots[3].end_frame_exclusive, 500);
+  assert.deepEqual(
+    result.report.shots.map(shot => [shot.start_frame, shot.end_frame_exclusive]),
+    [[0,125],[125,250],[250,375],[375,500]]
+  );
   assert.equal(result.report.approval.production_approval, false);
   assert.equal(result.report.approval.publishing_authorized, false);
   assert.match(result.report.creative_constraints.music, /creator-recorded violin audio/i);
@@ -195,15 +234,32 @@ test("Animation Director creates a renderer-neutral 2.5D package from a complete
 });
 
 test("Animation Director rejects an upstream outside the approved keyless providers", async () => {
-  const result = await runScenario({ routedVia: "openai/" + preferredModel });
+  const result = await runScenario({ routePlatform: "openai" });
   assert.equal(result.exitCode, 1);
   assert.match(result.report.error, /Keyless route guard rejected upstream/);
   assert.equal(result.report.production_approval, false);
 });
 
-test("Animation Director rejects scene timing that does not map to the 500-frame sequence", async () => {
+test("Animation Director rejects motion beats that cross the scene frame boundary", async () => {
   const result = await runScenario({ invalidFrame: true });
   assert.equal(result.exitCode, 1);
-  assert.match(result.report.error, /Shot 3 must map exactly to frames 250–374/);
+  assert.match(result.report.error, /Shot 3 motion beat 1 must stay inside frames 250–374/);
   assert.equal(result.report.production_approval, false);
+});
+
+test("Animation Director retries a truncated small subtask once with a modest token increase", async () => {
+  const result = await runScenario({ truncateFirstTask: true });
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(result.requests[0].max_tokens, 1800);
+  assert.equal(result.requests[1].max_tokens, 2000);
+  assert.equal(result.requests.length, 6);
+  assert.equal(result.report.shots.length, 4);
+});
+
+test("Animation Director advances to a different model after a pinned-model rate limit", async () => {
+  const result = await runScenario({ rateLimitFirstTask: true });
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(result.requests[0].model, preferredModel);
+  assert.equal(result.requests[1].model, secondModel);
+  assert.equal(result.report.assets.length, 4);
 });
