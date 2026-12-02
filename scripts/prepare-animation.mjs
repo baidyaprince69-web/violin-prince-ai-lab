@@ -49,7 +49,38 @@ function parseObject(raw) {
   return parsed;
 }
 
-function validateSourceReport(report) {
+function requiresMatchingViolinPianoG3(text) {
+  return /\\bviolin\\b/i.test(text) &&
+    /\\bpiano\\b/i.test(text) &&
+    /\\bsame\\s+(?:musical\\s+)?(?:note|pitch)\\b/i.test(text);
+}
+
+function validateSamePitchScenePlan(output, topic) {
+  const premise = String(topic ?? "") + " " + String(output?.narration ?? "");
+  if (!requiresMatchingViolinPianoG3(premise)) return;
+  const scenes = Array.isArray(output.scenes) ? output.scenes : [];
+  const sceneTexts = scenes.map(scene =>
+    [scene.visual, scene.motion].filter(Boolean).join(" ")
+  );
+  const violinUsesG3 = sceneTexts.some(text =>
+    /\\bviolin\\b/i.test(text) &&
+    /\\bG3\\b/i.test(text) &&
+    /\\bstring\\b/i.test(text)
+  );
+  const pianoUsesG3 = sceneTexts.some(text =>
+    /\\bpiano\\b/i.test(text) &&
+    /\\bG3\\b/i.test(text) &&
+    /\\b(?:key|hammer|string)\\b/i.test(text)
+  );
+  if (!violinUsesG3 || !pianoUsesG3) {
+    throw new Error(
+      "Same-note violin/piano comparison must explicitly use the same pitch G3: " +
+      "a violin G3 string and the matching piano G3 key. Middle C/C4 or a G-string without an octave is insufficient."
+    );
+  }
+}
+
+function validateSourceReport(report, topic) {
   if (!report || report.pipelineMode !== "five-stage-small-task") {
     throw new Error("Source report is not a completed five-stage evaluation.");
   }
@@ -72,6 +103,7 @@ function validateSourceReport(report) {
       throw new Error("Source scenes must be numbered 1–4 and last exactly five seconds.");
     }
   });
+  validateSamePitchScenePlan(output, topic);
   return output;
 }
 
@@ -129,19 +161,22 @@ function validateVisualBibleAndAssets(value) {
     throw new Error("The asset library needs one environment and at least two non-environment assets.");
   }
 
-  // Carry the source review's concrete shared-pitch correction into the asset library.
+  // Carry both source-review corrections and the topic's shared-pitch premise into reusable assets.
   const sourceIssueText = JSON.stringify([
     source.quality_review.issues ?? [],
     source.quality_review.suggested_fixes ?? [],
   ]).toLowerCase();
-  if (/g3|shared g pitch|g string/.test(sourceIssueText)) {
+  const samePitchComparison = requiresMatchingViolinPianoG3(
+    String(evaluation.topic ?? "") + " " + String(source.narration ?? "")
+  );
+  if (/g3|shared g pitch|g string/.test(sourceIssueText) || samePitchComparison) {
     const hasViolinG = value.assets.some(asset =>
       /violin/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /(g[ -]?string|g3)/i.test(asset.id + " " + asset.name + " " + asset.cue)
+      /\\bG3\\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
     );
     const hasPianoG3 = value.assets.some(asset =>
       /piano/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /g[ -]?3/i.test(asset.id + " " + asset.name + " " + asset.cue)
+      /\\bG3\\b/i.test(asset.id + " " + asset.name + " " + asset.cue)
     );
     if (!hasViolinG || !hasPianoG3) {
       throw new Error("The reviewed G3 continuity requires distinct violin G-string and piano G3-key assets.");
@@ -357,7 +392,7 @@ function writeMarkdown(manifest, report) {
 }
 
 const evaluation = readJson(evaluationPath, "completed evaluation.json");
-const source = validateSourceReport(evaluation);
+const source = validateSourceReport(evaluation, evaluation.topic);
 const runtime = readJson(runtimePath, "temporary gateway runtime");
 const costPolicy = runtime.costPolicy;
 if (
@@ -590,9 +625,14 @@ function globalPrompt() {
     source.quality_review.issues ?? [],
     source.quality_review.suggested_fixes ?? [],
   ]);
-  const pitchAssetInstruction = /g3|shared g pitch|g string/i.test(sourceIssueText)
-    ? "Continuity requirement: include separate violin G-string and piano G3-key assets."
-    : "Choose assets that directly support the narration and all four scene summaries.";
+  const samePitchComparison = requiresMatchingViolinPianoG3(
+    String(evaluation.topic ?? "") + " " + String(source.narration ?? "")
+  );
+  const pitchAssetInstruction = samePitchComparison
+    ? "SAME-PITCH ASSET RULE: include a violin open G3 string asset and a piano G3 key asset; they must represent the exact same pitch. Do not use Middle C/C4 for the piano."
+    : /g3|shared g pitch|g string/i.test(sourceIssueText)
+      ? "Continuity requirement: include separate violin G3-string and piano G3-key assets."
+      : "Choose assets that directly support the narration and all four scene summaries.";
   const sourceContext = {
     topic: evaluation.topic,
     narration: source.narration.slice(0, 190),
@@ -626,7 +666,8 @@ function shotPrompt(sceneNumber, visualBible, assets) {
     issue: item.source_issue,
     fix: item.implemented_fix,
   }));
-  const needsPitchFix = /g3|shared g pitch|g string/i.test(JSON.stringify(sourceFixes));
+  const needsPitchFix = /g3|shared g pitch|g string/i.test(JSON.stringify(sourceFixes)) ||
+    requiresMatchingViolinPianoG3(String(evaluation.topic ?? "") + " " + String(source.narration ?? ""));
   const pitchInstruction = needsPitchFix && (sceneNumber === 1 || sceneNumber === 2)
     ? "SHARED G3 PITCH: explicitly establish the same G3 reference in this scene. Scene 1 identifies the violin G string; Scene 2 identifies the matching piano G3 key. Put the mark directly over the scene, never in a card."
     : needsPitchFix && sceneNumber === 4
@@ -704,9 +745,12 @@ function validateCompactShot(value, sceneNumber, assetIds, assets, source) {
     source.quality_review.issues ?? [],
     source.quality_review.suggested_fixes ?? [],
   ]).toLowerCase();
-  if (/g3|shared g pitch|g string/.test(sourceIssueText) &&
+  const samePitchComparison = requiresMatchingViolinPianoG3(
+    String(evaluation.topic ?? "") + " " + String(source.narration ?? "")
+  );
+  if ((/g3|shared g pitch|g string/.test(sourceIssueText) || samePitchComparison) &&
       [1, 2, 4].includes(sceneNumber) &&
-      !/(g3|shared g|g-string|g string|open g)/i.test(JSON.stringify(value))) {
+      !/\\bG3\\b/i.test(JSON.stringify(value))) {
     throw new Error(label + " must establish or preserve the shared G3 pitch reference.");
   }
 }
