@@ -494,10 +494,12 @@ function shotPrompt(sceneNumber, visualBible, assets) {
     issue: item.source_issue,
     fix: item.implemented_fix,
   }));
-  const pitchInstruction = (sceneNumber === 1 || sceneNumber === 2) &&
-    /g3|shared g pitch|g string/i.test(JSON.stringify(sourceFixes))
+  const needsPitchFix = /g3|shared g pitch|g string/i.test(JSON.stringify(sourceFixes));
+  const pitchInstruction = needsPitchFix && (sceneNumber === 1 || sceneNumber === 2)
     ? "CRITICAL CONTINUITY FIX: establish the shared G3 pitch in this early instrument scene. Scene 1 should make the violin's G string / G3 reference visible directly on the string or as floating typography over the image (never a text card). Scene 2 should establish the matching G3 piano key/struck string. This must be clear before Scene 4 refers to G3."
-    : "";
+    : needsPitchFix && sceneNumber === 4
+      ? "CONTINUITY LOCK: reuse the exact G3 pitch reference established in Scenes 1 and 2. Do not introduce a new pitch or change the pitch marker."
+      : "";
 
   return [
     "TASK: direct ONLY Scene " + sceneNumber + " of a four-shot 2.5D animation.",
