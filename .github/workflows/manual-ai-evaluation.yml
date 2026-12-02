@@ -249,12 +249,7 @@ jobs:
       - name: Render real AI-directed G3 package fixture
         run: |
           mkdir -p "${RUNNER_TEMP}/animation-render"
-          python scripts/render_animation.py \\
-            --input fixtures/animation-package-g3-live.json \\
-            --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" \\
-            --assets-dir "${RUNNER_TEMP}/animation-render/assets" \\
-            --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" \\
-            --report "${RUNNER_TEMP}/animation-render/render-report.json"
+          python scripts/render_animation.py --input fixtures/animation-package-g3-live.json --output "${RUNNER_TEMP}/animation-render/violin-prince-render.mp4" --assets-dir "${RUNNER_TEMP}/animation-render/assets" --keyframes-dir "${RUNNER_TEMP}/animation-render/keyframes" --report "${RUNNER_TEMP}/animation-render/render-report.json"
 
       - name: Upload renderer proof artifact
         uses: actions/upload-artifact@v4
