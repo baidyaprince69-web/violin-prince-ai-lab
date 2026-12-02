@@ -26,7 +26,11 @@ function sourceEvaluation() {
       scenes: [1, 2, 3, 4].map(scene_number => ({
         scene_number,
         duration_seconds: 5,
-        visual: "A detailed visual direction for this instrument scene.",
+        visual: scene_number === 1
+          ? "A violin open G3 string vibrates under a steady bow."
+          : scene_number === 2
+            ? "A piano G3 key and strings respond to the matching note."
+            : "A detailed visual direction for this instrument scene.",
         motion: "The described object performs a clear action over the shot.",
         camera: "A carefully framed cinematic camera view.",
         lighting: "A motivated key light shapes the object.",
@@ -53,8 +57,8 @@ function visualBibleAndAssets() {
     camera_language: "Measured macro movement with smooth spatially motivated transitions.",
     typography_language: "Direct-on-scene typography with no subtitle cards or text panels.",
     assets: [
-      { id: "violin_g_string", kind: "prop", name: "Violin G string", cue: "Accurate maple bridge segment with a visibly vibrating G string." },
-      { id: "piano_g3_key", kind: "prop", name: "Piano G3 key", cue: "Piano G3 key with felt hammer and matching string mechanism." },
+      { id: "violin_g_string", kind: "prop", name: "Violin G3 string", cue: "Violin open G3 string vibrates beside maple bridge under bow." },
+      { id: "piano_g3_key", kind: "prop", name: "Piano G3 key", cue: "Piano G3 key with felt hammer and matching strings." },
       { id: "studio_depth", kind: "environment", name: "Instrument studio", cue: "Layered dark acoustic studio with atmospheric depth and warm reflections." },
       { id: "spectrum_lines", kind: "graphic", name: "Harmonic spectrum", cue: "Floating harmonic bars with precise spacing and amber cyan light." }
     ]
@@ -91,7 +95,9 @@ async function runScenario({
   truncateFirstTask = false,
   rateLimitFirstTask = false,
   failScene1 = false,
-  invalidCharacterAsset = false
+  invalidCharacterAsset = false,
+  invalidPitchAssets = false,
+  mismatchedSourcePitch = false
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
   const requests = [];
@@ -154,6 +160,9 @@ async function runScenario({
       ? visualBibleAndAssets()
       : shotDirection(Number(sceneMatch?.[1] ?? 1), invalidFrame);
     if (globalTask && invalidCharacterAsset) output.assets[0].kind = "character";
+    if (globalTask && invalidPitchAssets) {
+      output.assets[1].cue = "Piano Middle C key with felt hammer and matching strings.";
+    }
     response.end(JSON.stringify({
       id: "chatcmpl_mock_animation",
       model: routedModel,
@@ -166,7 +175,11 @@ async function runScenario({
   });
 
   try {
-    await writeFile(path.join(temp, "evaluation.json"), JSON.stringify(sourceEvaluation()));
+    const evaluation = sourceEvaluation();
+    if (mismatchedSourcePitch) {
+      evaluation.assembledOutput.scenes[1].visual = "A piano Middle C/C4 key and strings respond to the hammer strike.";
+    }
+    await writeFile(path.join(temp, "evaluation.json"), JSON.stringify(evaluation));
     await writeFile(path.join(temp, "freellmapi-runtime.json"), JSON.stringify({
       costPolicy: {
         mode: "keyless-only",
@@ -292,6 +305,21 @@ test("Animation Director preserves the completed visual bible and assets if a la
   assert.equal(result.report.partial.shots.length, 0);
   assert.match(result.markdown, /## Asset library/);
   assert.match(result.markdown, /scene_1 failed/);
+});
+
+
+test("Animation Director rejects source scenes that compare G3 with piano Middle C", async () => {
+  const result = await runScenario({ mismatchedSourcePitch: true });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.requests.length, 0, "invalid source continuity must fail before spending model requests");
+  assert.match(result.stderr, /same pitch G3/i);
+});
+
+test("Animation Director rejects asset libraries that assign different pitches to the instruments", async () => {
+  const result = await runScenario({ invalidPitchAssets: true });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /matching violin G3-string and piano G3-key assets/i);
+  assert.equal(result.report.production_approval, false);
 });
 
 test("Animation Director rejects an invented presenter asset without creator-approved source material", async () => {
