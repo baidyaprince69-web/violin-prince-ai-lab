@@ -278,8 +278,8 @@ test("Animation Director retries a truncated small subtask once with a modest to
   assert.equal(result.requests[0].max_tokens, 1_000);
   assert.equal(result.requests[1].max_tokens, 1_400);
   assert.equal(result.requests.length, 6);
-  assert.equal(result.report.subtaskResults[0].attempts[0].finishReason, "length");
-  assert.equal(result.report.subtaskResults[0].attempts[0].reasoningTokens, 1_000);
+  assert.equal(result.report.model_provenance.subtasks[0].attempts[0].finishReason, "length");
+  assert.equal(result.report.model_provenance.subtasks[0].attempts[0].reasoningTokens, 1_000);
   assert.equal(result.report.shots.length, 4);
 });
 
