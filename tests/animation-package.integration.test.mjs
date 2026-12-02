@@ -85,7 +85,9 @@ function shotDirection(sceneNumber, invalidCamera = false) {
     motion_prompt: "Animate the instrument action continuously with stable geometry, visible vibration, foreground separation and parallax.",
     continuity_cue: continuity
   };
-}async function runScenario({
+}
+
+async function runScenario({
   routePlatform = "kilo",
   invalidFrame = false,
   truncateFirstTask = false,
