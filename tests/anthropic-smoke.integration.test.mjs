@@ -11,31 +11,51 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const scriptPath = path.join(repoRoot, "scripts", "evaluate-anthropic.mjs");
 
 async function runScenario({
-  routedVia = "kilo/mock-model",
+  routedVia = "kilo/vendor/model-free:free",
   omitRouteHeader = false,
   stopReason = "end_turn",
   responseText = "A bow continuously transfers energy to the string, sustaining its vibration."
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-anthropic-smoke-"));
-  let observedRequest = null;
+  const observed = { login: null, aliasMap: null, messages: null };
   const server = createServer(async (request, response) => {
     let raw = "";
     for await (const chunk of request) raw += chunk;
-    observedRequest = {
+    const body = raw ? JSON.parse(raw) : {};
+    const headers = { "content-type": "application/json" };
+
+    if (request.url === "/api/auth/login") {
+      observed.login = { method: request.method, body };
+      response.writeHead(200, headers);
+      response.end(JSON.stringify({ token: "mock-dashboard-token" }));
+      return;
+    }
+
+    if (request.url === "/api/settings/anthropic-map") {
+      observed.aliasMap = {
+        method: request.method,
+        authorization: request.headers.authorization,
+        body,
+      };
+      response.writeHead(200, headers);
+      response.end(JSON.stringify({ map: { default: "auto", opus: "auto", sonnet: body.sonnet, haiku: "auto" } }));
+      return;
+    }
+
+    observed.messages = {
       method: request.method,
       url: request.url,
       apiKey: request.headers["x-api-key"],
       anthropicVersion: request.headers["anthropic-version"],
-      body: JSON.parse(raw),
+      body,
     };
-    const headers = { "content-type": "application/json" };
     if (!omitRouteHeader) headers["x-routed-via"] = routedVia;
     response.writeHead(200, headers);
     response.end(JSON.stringify({
       id: "msg_mock_001",
       type: "message",
       role: "assistant",
-      model: "mock-upstream-model",
+      model: "vendor/model-free:free",
       content: [{ type: "text", text: responseText }],
       stop_reason: stopReason,
       usage: { input_tokens: 24, output_tokens: 16 },
@@ -50,6 +70,8 @@ async function runScenario({
     const address = server.address();
     await writeFile(path.join(temp, "freellmapi-api-key.txt"), "freellmapi-mock-key", { mode: 0o600 });
     await writeFile(path.join(temp, "freellmapi-runtime.json"), JSON.stringify({
+      adminEmail: "admin@example.invalid",
+      adminPassword: "temporary-test-password",
       costPolicy: {
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
@@ -95,35 +117,51 @@ async function runScenario({
     } catch {
       // Configuration errors happen before the report is initialized.
     }
-    return { exitCode, stdout, stderr, observedRequest, report };
+    return { exitCode, stdout, stderr, observed, report };
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(temp, { recursive: true, force: true });
   }
 }
 
-test("Anthropic smoke test sends the Claude-style alias and accepts only an approved keyless route", async () => {
+test("Anthropic smoke test pins the Claude-style alias to a verified free model and accepts its approved route", async () => {
   const result = await runScenario();
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
-  assert.equal(result.observedRequest.method, "POST");
-  assert.equal(result.observedRequest.url, "/v1/messages");
-  assert.equal(result.observedRequest.apiKey, "freellmapi-mock-key");
-  assert.equal(result.observedRequest.anthropicVersion, "2023-06-01");
-  assert.equal(result.observedRequest.body.model, "claude-sonnet-4-5");
-  assert.equal(result.observedRequest.body.max_tokens, 512);
-  assert.match(result.observedRequest.body.system, /exactly one clear, complete sentence/i);
+  assert.equal(result.observed.login.method, "POST");
+  assert.equal(result.observed.login.body.email, "admin@example.invalid");
+  assert.equal(result.observed.aliasMap.method, "PUT");
+  assert.equal(result.observed.aliasMap.authorization, "Bearer mock-dashboard-token");
+  assert.equal(result.observed.aliasMap.body.sonnet, "vendor/model-free:free");
+  assert.equal(result.observed.messages.method, "POST");
+  assert.equal(result.observed.messages.url, "/v1/messages");
+  assert.equal(result.observed.messages.apiKey, "freellmapi-mock-key");
+  assert.equal(result.observed.messages.anthropicVersion, "2023-06-01");
+  assert.equal(result.observed.messages.body.model, "claude-sonnet-4-5");
+  assert.equal(result.observed.messages.body.max_tokens, 512);
+  assert.match(result.observed.messages.body.system, /exactly one clear, complete sentence/i);
   assert.equal(result.report.status, "success");
-  assert.equal(result.report.routedVia, "kilo/mock-model");
+  assert.equal(result.report.aliasMapApplied, true);
+  assert.equal(result.report.aliasRouteTarget, "vendor/model-free:free");
+  assert.equal(result.report.routedVia, "kilo/vendor/model-free:free");
+  assert.equal(result.report.routedModel, "vendor/model-free:free");
   assert.equal(result.report.routedPlatform, "kilo");
   assert.match(result.report.responseText, /transfers energy/i);
 });
 
-test("Anthropic smoke test rejects an unapproved upstream route", async () => {
-  const result = await runScenario({ routedVia: "google/mock-model" });
+test("Anthropic smoke test rejects an unapproved upstream provider", async () => {
+  const result = await runScenario({ routedVia: "google/vendor/model-free:free" });
   assert.equal(result.exitCode, 1);
   assert.match(result.report.error, /Cost guard rejected unapproved upstream route/);
   assert.equal(result.report.status, "failed");
   assert.equal(result.report.routedVia, undefined);
+});
+
+test("Anthropic smoke test rejects an approved provider routing to a different model", async () => {
+  const result = await runScenario({ routedVia: "kilo/other/model-free:free" });
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report.error, /escaped its verified pinned model/);
+  assert.equal(result.report.aliasMapApplied, true);
+  assert.equal(result.report.status, "failed");
 });
 
 test("Anthropic smoke test fails closed when the upstream route header is missing", async () => {
@@ -132,7 +170,6 @@ test("Anthropic smoke test fails closed when the upstream route header is missin
   assert.match(result.report.error, /did not include X-Routed-Via/);
   assert.equal(result.report.status, "failed");
 });
-
 
 test("Anthropic smoke test rejects a response truncated at max_tokens", async () => {
   const result = await runScenario({ stopReason: "max_tokens" });
