@@ -78,30 +78,36 @@ function validateSourceReport(report) {
 
 function validateVisualBibleAndAssets(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Visual bible and asset response must be a JSON object.");
+    throw new Error("Compact visual direction must be a JSON object.");
   }
-  const style = value.visual_bible;
-  if (!style || typeof style !== "object") throw new Error("visual_bible is required.");
-  meaningful(style.visual_style, "visual_bible.visual_style", 30);
-  meaningful(style.lighting_language, "visual_bible.lighting_language", 20);
-  meaningful(style.depth_language, "visual_bible.depth_language", 20);
-  meaningful(style.camera_language, "visual_bible.camera_language", 20);
-  meaningful(style.typography_language, "visual_bible.typography_language", 20);
-  if (!Array.isArray(style.palette) || style.palette.length < 2 || style.palette.length > 5) {
-    throw new Error("visual_bible.palette must contain 2–5 colors.");
+  const requiredText = [
+    ["visual_style", 24],
+    ["lighting_language", 12],
+    ["depth_language", 12],
+    ["camera_language", 12],
+    ["typography_language", 12],
+  ];
+  for (const [field, minimum] of requiredText) {
+    meaningful(value[field], "visual direction " + field, minimum);
   }
-  for (const [index, color] of style.palette.entries()) {
-    meaningful(color?.name, "Palette color " + (index + 1) + " name", 2);
-    meaningful(color?.usage, "Palette color " + (index + 1) + " usage", 8);
+  if (!Array.isArray(value.palette) || value.palette.length < 2 || value.palette.length > 4) {
+    throw new Error("palette must contain 2–4 concise color definitions.");
+  }
+  for (const [index, color] of value.palette.entries()) {
+    const label = "Palette color " + (index + 1);
+    meaningful(color?.name, label + " name", 2);
+    meaningful(color?.usage, label + " usage", 4);
     if (typeof color?.hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color.hex)) {
-      throw new Error("Palette color " + (index + 1) + " must use a six-digit HEX value.");
+      throw new Error(label + " must use a six-digit HEX value.");
     }
   }
 
-  if (!Array.isArray(value.assets) || value.assets.length < 3 || value.assets.length > 9) {
-    throw new Error("assets must contain 3–9 distinct production assets.");
+  if (!Array.isArray(value.assets) || value.assets.length < 3 || value.assets.length > 6) {
+    throw new Error("assets must contain 3–6 concise reusable asset descriptors.");
   }
   const ids = new Set();
+  let focalAssetCount = 0;
+  let environmentCount = 0;
   for (const [index, asset] of value.assets.entries()) {
     const label = "Asset " + (index + 1);
     if (!asset || !/^[a-z][a-z0-9_]{1,47}$/.test(asset.id ?? "")) {
@@ -109,19 +115,86 @@ function validateVisualBibleAndAssets(value) {
     }
     if (ids.has(asset.id)) throw new Error("Duplicate asset id: " + asset.id + ".");
     ids.add(asset.id);
-    if (!["character", "prop", "environment", "graphic"].includes(asset.kind)) {
-      throw new Error(label + " has an unsupported kind.");
+    if (!["prop", "environment", "graphic"].includes(asset.kind)) {
+      throw new Error(label + " has an unsupported kind. Character assets are forbidden without creator-approved source material.");
     }
+    if (asset.kind === "environment") environmentCount += 1;
+    else focalAssetCount += 1;
     meaningful(asset.name, label + " name", 3);
-    meaningful(asset.description, label + " description", 20);
-    meaningful(asset.generation_prompt, label + " generation_prompt", 45);
-    meaningful(asset.continuity_lock, label + " continuity_lock", 12);
-    numberInRange(asset.depth_default, 0, 1000, label + " depth_default");
-    if (typeof asset.transparent_background !== "boolean") {
-      throw new Error(label + " must declare transparent_background.");
+    meaningful(asset.cue, label + " cue", 18);
+    if (asset.cue.trim().split(/\\s+/).length > 14) {
+      throw new Error(label + " cue must stay within 14 words.");
+    }
+  }
+  if (environmentCount < 1 || focalAssetCount < 2) {
+    throw new Error("The asset library needs one environment and at least two non-environment assets.");
+  }
+
+  // Carry the source review's concrete shared-pitch correction into the asset library.
+  const sourceIssueText = JSON.stringify([
+    source.quality_review.issues ?? [],
+    source.quality_review.suggested_fixes ?? [],
+  ]).toLowerCase();
+  if (/g3|shared g pitch|g string/.test(sourceIssueText)) {
+    const hasViolinG = value.assets.some(asset =>
+      /violin/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
+      /(g[ -]?string|g3)/i.test(asset.id + " " + asset.name + " " + asset.cue)
+    );
+    const hasPianoG3 = value.assets.some(asset =>
+      /piano/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
+      /g[ -]?3/i.test(asset.id + " " + asset.name + " " + asset.cue)
+    );
+    if (!hasViolinG || !hasPianoG3) {
+      throw new Error("The reviewed G3 continuity requires distinct violin G-string and piano G3-key assets.");
     }
   }
   return ids;
+}
+
+function expandVisualBibleAndAssets(value) {
+  validateVisualBibleAndAssets(value);
+  const visualBible = {
+    visual_style: value.visual_style.trim(),
+    palette: value.palette.map(color => ({
+      name: color.name.trim(),
+      hex: color.hex,
+      usage: color.usage.trim(),
+    })),
+    lighting_language: value.lighting_language.trim(),
+    depth_language: value.depth_language.trim(),
+    camera_language: value.camera_language.trim(),
+    typography_language: value.typography_language.trim(),
+  };
+  const paletteNames = visualBible.palette.map(color => color.name).join(" and ");
+  const paletteHex = visualBible.palette.map(color => color.hex).join(" / ");
+  const assets = value.assets.map((asset, index) => {
+    const isEnvironment = asset.kind === "environment";
+    const depthDefault = isEnvironment ? 900 : asset.kind === "graphic" ? 390 : 520 + index * 35;
+    const description = asset.cue.trim() +
+      ". Reusable " + asset.kind + " asset designed to remain consistent across all four shots.";
+    const generationPrompt = asset.cue.trim() + ". " + visualBible.visual_style +
+      ". Accurate " + asset.name.trim() + " proportions and tactile material detail; " +
+      visualBible.lighting_language + "; " + visualBible.depth_language +
+      "; use the " + paletteNames + " palette (" + paletteHex + "); portrait 9:16 composition; " +
+      (isEnvironment
+        ? "full-bleed layered environment with clear foreground and background depth"
+        : "clean isolated silhouette with transparent background") +
+      "; no lettering, logos, UI panels or unrelated props.";
+    const continuityLock = "Preserve the exact " + asset.name.trim() +
+      " silhouette, proportions, material treatment and " + paletteNames +
+      " color identity consistently across every scene.";
+    return {
+      id: asset.id,
+      kind: asset.kind,
+      name: asset.name.trim(),
+      description,
+      depth_default: depthDefault,
+      transparent_background: !isEnvironment,
+      generation_prompt: generationPrompt,
+      continuity_lock: continuityLock,
+    };
+  });
+  return { visual_bible: visualBible, assets };
 }
 
 function validateShot(value, sceneNumber, assetIds, source) {
@@ -294,28 +367,53 @@ if (
   !Array.isArray(costPolicy.allowedPlatforms) ||
   [...costPolicy.allowedPlatforms].sort().join(",") !== [...allowedPlatforms].sort().join(",") ||
   !Array.isArray(costPolicy.allowedKiloModels) ||
-  !costPolicy.allowedKiloModels.includes("kilo-auto/free")
+  !costPolicy.allowedKiloModels.includes("kilo-auto/free") ||
+  (costPolicy.reasoningDisabledModelIds !== undefined &&
+    !Array.isArray(costPolicy.reasoningDisabledModelIds)) ||
+  (costPolicy.reasoningLowEffortModelIds !== undefined &&
+    !Array.isArray(costPolicy.reasoningLowEffortModelIds))
 ) {
   throw new Error("Animation Director cost safeguards are invalid; refusing live model requests.");
+}
+const reasoningDisabledModelIds = new Set(costPolicy.reasoningDisabledModelIds ?? []);
+const reasoningLowEffortModelIds = new Set(costPolicy.reasoningLowEffortModelIds ?? []);
+for (const modelId of [...reasoningDisabledModelIds, ...reasoningLowEffortModelIds]) {
+  if (!costPolicy.allowedKiloModels.includes(modelId)) {
+    throw new Error("Reasoning control references a model outside the verified live free-model catalog.");
+  }
+}
+for (const modelId of reasoningDisabledModelIds) {
+  if (reasoningLowEffortModelIds.has(modelId)) {
+    throw new Error("A model cannot be both reasoning-disabled and low-effort.");
+  }
 }
 const apiKey = fs.existsSync(apiKeyPath) ? fs.readFileSync(apiKeyPath, "utf8").trim() : "";
 if (!apiKey.startsWith("freellmapi-")) throw new Error("Temporary inference key is missing or invalid.");
 
 const directModels = costPolicy.allowedKiloModels.filter(id => id !== "kilo-auto/free");
 if (directModels.length < 1) throw new Error("No direct zero-priced Kilo model candidates are available.");
+// Honor bootstrap's live catalog ranking: reasoning-disabled models first,
+// explicitly low-effort models second, and provider-default models last.
 const orderedModels = [
-  ...directModels.filter(id => id === preferredModel),
-  ...directModels.filter(id => id !== preferredModel),
+  ...directModels.filter(id => reasoningDisabledModelIds.has(id)),
+  ...directModels.filter(id => reasoningLowEffortModelIds.has(id)),
+  ...directModels.filter(id =>
+    !reasoningDisabledModelIds.has(id) && !reasoningLowEffortModelIds.has(id)
+  ),
 ];
 const maxDirectCandidates = Math.min(4, orderedModels.length);
 const continuityFixes = makeContinuityFixes(source);
 const report = {
   status: "failed",
   topic: evaluation.topic,
-  architecture: "split-visual-bible-and-four-shot-calls",
+  architecture: "compact-global-direction-locally-expanded-assets-plus-four-shot-calls",
   costPolicy: "keyless-only",
   personalProviderKeysIncluded: false,
   requestedDirectModels: orderedModels.slice(0, maxDirectCandidates),
+  reasoningControls: {
+    disabled: orderedModels.filter(id => reasoningDisabledModelIds.has(id)),
+    lowEffort: orderedModels.filter(id => reasoningLowEffortModelIds.has(id)),
+  },
   canvas: { width, height, fps, duration_seconds: 20, total_frames: 500 },
   production_approval: false,
   subtaskResults: [],
@@ -330,21 +428,28 @@ const systemPrompt =
   "Typography must sit directly over the animated scene: never design subtitle cards, text boxes, UI tiles, or panels.";
 
 async function requestOneModel(taskId, prompt, modelId, maxTokens) {
+  const requestBody = {
+    model: modelId,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: prompt },
+    ],
+    max_tokens: maxTokens,
+    temperature: 0.2,
+  };
+  // Apply only controls explicitly declared by the live Kilo catalog.
+  if (reasoningDisabledModelIds.has(modelId)) {
+    requestBody.reasoning = { enabled: false, effort: "none" };
+  } else if (reasoningLowEffortModelIds.has(modelId)) {
+    requestBody.reasoning_effort = "low";
+  }
   const response = await fetch(baseUrl + "/v1/chat/completions", {
     method: "POST",
     headers: {
       authorization: "Bearer " + apiKey,
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      model: modelId,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: prompt },
-      ],
-      max_tokens: maxTokens,
-      temperature: 0.2,
-    }),
+    body: JSON.stringify(requestBody),
     signal: AbortSignal.timeout(70_000),
   });
   const raw = await response.text();
@@ -373,14 +478,21 @@ async function requestOneModel(taskId, prompt, modelId, maxTokens) {
   }
 
   const choice = data?.choices?.[0];
-  const responseText = choice?.message?.content;
-  if (typeof responseText !== "string" || !responseText.trim()) {
-    throw new Error("Animation Director returned an empty response.");
-  }
-  if (choice.finish_reason === "length") {
+  const responseText = typeof choice?.message?.content === "string"
+    ? choice.message.content
+    : "";
+  if (choice?.finish_reason === "length") {
     const error = new Error("Animation Director response was truncated at max_tokens.");
     error.truncated = true;
+    error.finishReason = choice.finish_reason;
+    error.usage = data.usage ?? null;
+    error.responseContentLength = responseText.length;
+    error.reasoningTokens = data?.usage?.completion_tokens_details?.reasoning_tokens ?? null;
+    error.routedVia = routedVia;
     throw error;
+  }
+  if (!responseText.trim()) {
+    throw new Error("Animation Director returned an empty response without a length finish reason.");
   }
   if (!["stop", "end_turn"].includes(choice?.finish_reason)) {
     throw new Error("Animation Director did not finish naturally; finish_reason was " +
@@ -429,9 +541,18 @@ async function runSubtask(taskId, prompt, maxTokens, validator, rotation) {
         const attempt = {
           modelId,
           maxTokens: budget,
+          reasoningControl: reasoningDisabledModelIds.has(modelId)
+            ? "disabled"
+            : reasoningLowEffortModelIds.has(modelId) ? "low" : "provider-default",
           status: "failed",
           error: error.message,
           httpStatus: Number.isInteger(error.status) ? error.status : null,
+          finishReason: error.finishReason ?? null,
+          responseContentLength: Number.isInteger(error.responseContentLength)
+            ? error.responseContentLength : null,
+          reasoningTokens: Number.isFinite(error.reasoningTokens) ? error.reasoningTokens : null,
+          usage: error.usage ?? null,
+          routedVia: error.routedVia ?? null,
         };
         attempts.push(attempt);
         console.log("Animation Director " + taskId + " / " + modelId + " failed: " + error.message);
@@ -444,7 +565,7 @@ async function runSubtask(taskId, prompt, maxTokens, validator, rotation) {
         // monolithic document. Then advance to the next independent model candidate.
         if (error.truncated && !expandedRetryUsed) {
           expandedRetryUsed = true;
-          budget = Math.min(budget + 400, 2_000);
+          budget = Math.min(budget + 400, 1_400);
           console.log("Retrying " + taskId + " once with max_tokens=" + budget + ".");
           continue;
         }
@@ -466,22 +587,35 @@ async function runSubtask(taskId, prompt, maxTokens, validator, rotation) {
 }
 
 function globalPrompt() {
+  const sourceIssueText = JSON.stringify([
+    source.quality_review.issues ?? [],
+    source.quality_review.suggested_fixes ?? [],
+  ]);
+  const pitchAssetInstruction = /g3|shared g pitch|g string/i.test(sourceIssueText)
+    ? "Continuity requirement: include separate violin G-string and piano G3-key assets."
+    : "Choose assets that directly support the narration and all four scene summaries.";
+  const sourceContext = {
+    topic: evaluation.topic,
+    narration: source.narration.slice(0, 190),
+    scenes: source.scenes.map(scene => ({
+      n: scene.scene_number,
+      visual: String(scene.visual).slice(0, 125),
+      motion: String(scene.motion).slice(0, 75),
+    })),
+  };
   return [
-    "TASK: create only the shared VISUAL BIBLE and reusable ASSET LIBRARY for a 20-second portrait 2.5D violin explainer.",
-    "Keep this response compact. Use 4–7 assets only. Do not create any shot plans, scene prompts, narration, or camera paths here.",
-    "The visual bible must contain visual_style, palette (2–4 {name, hex, usage} values), lighting_language, depth_language, camera_language, typography_language.",
-    "Every asset must have id (snake_case), kind (character/prop/environment/graphic), name, description, depth_default (0–1000), transparent_background (boolean), generation_prompt, continuity_lock.",
-    "Keep asset descriptions and generation prompts specific but concise. Use assets that can be reused across several shots. Use isolated instrument elements and distinct background/foreground layers where useful.",
-    "Do not create a character/presenter asset unless creator-approved character source material is explicitly present below.",
-    "Do not place typography inside cards or panels. Typography is direct-on-scene.",
-    "Return exactly one JSON object with keys visual_bible and assets. All fields must contain finished content.",
-    "Source topic: " + evaluation.topic,
-    "Source narration: " + source.narration,
-    "Source scenes (summaries): " + JSON.stringify(source.scenes.map(scene => ({
-      scene_number: scene.scene_number,
-      visual: String(scene.visual).slice(0, 260),
-      motion: String(scene.motion).slice(0, 180),
-    }))),
+    "TASK: create only the shared VISUAL BIBLE and reusable ASSET LIBRARY for a 20-second portrait 2.5D explainer.",
+    "This is a compact creative brief, not a production manifest. Return only the short values requested below.",
+    "Return exactly one JSON object with keys: visual_style, palette, lighting_language, depth_language, camera_language, typography_language, assets.",
+    "Keep each visual-language field to one concise sentence (8–16 words). Make the look distinctive, cinematic, physically dimensional and coherent across all four shots.",
+    "palette: exactly 2 objects with name, hex, usage; usage is 3–6 words.",
+    "assets: exactly 4 objects; each object has only id, kind, name, cue. Use unique snake_case IDs. Allowed kinds are prop, environment, graphic. Include one environment and at least two focal props. Each cue is 8–14 words.",
+    "Do not generate full asset descriptions, long generation prompts, continuity locks, coordinates, layer layouts or technical values; the local assembler creates those deterministically.",
+    "No character or presenter asset: creator-approved character source material is not supplied to this request.",
+    "Typography must be designed directly over the animated scene, never inside cards, panels, tiles or boxes.",
+    pitchAssetInstruction,
+    "Keep every asset reusable in multiple shots and grounded in the source scenes. Return valid compact JSON only.",
+    "Source context: " + JSON.stringify(sourceContext),
   ].join("\n");
 }
 
@@ -657,13 +791,14 @@ try {
   const globalResult = await runSubtask(
     "visual_bible_and_assets",
     globalPrompt(),
-    1800,
+    1_000,
     value => validateVisualBibleAndAssets(value),
     0
   );
-  visualBible = globalResult.visual_bible;
-  assets = globalResult.assets;
-  const assetIds = validateVisualBibleAndAssets(globalResult);
+  const expandedDirection = expandVisualBibleAndAssets(globalResult);
+  visualBible = expandedDirection.visual_bible;
+  assets = expandedDirection.assets;
+  const assetIds = new Set(assets.map(asset => asset.id));
 
   for (let sceneNumber = 1; sceneNumber <= 4; sceneNumber += 1) {
     const prompt = shotPrompt(sceneNumber, visualBible, assets);
