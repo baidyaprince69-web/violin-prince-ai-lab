@@ -33,6 +33,17 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2
+          python -m pip install --disable-pip-version-check --no-input -r scripts/requirements-render.txt
+
       - name: Check JavaScript syntax
         run: |
           node --check scripts/bootstrap.mjs
@@ -52,3 +63,9 @@ jobs:
 
       - name: Run 2.5D animation-package regression tests
         run: node --test tests/animation-package.integration.test.mjs
+
+      - name: Check renderer Python syntax
+        run: python -m py_compile scripts/render_animation.py tests/test_animation_renderer.py
+
+      - name: Run renderer contract and MP4 integration tests
+        run: python -m unittest discover -s tests -p 'test_animation_renderer.py' -v
