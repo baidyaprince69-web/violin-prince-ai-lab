@@ -62,7 +62,7 @@ function visualBibleAndAssets() {
 }
 
 function shotDirection(sceneNumber, invalidCamera = false) {
-  const primaryAsset = sceneNumber === 2 || sceneNumber === 4 ? "piano_g_key" : "violin_g_string";
+  const primaryAsset = sceneNumber === 2 || sceneNumber === 4 ? "piano_g3_key" : "violin_g_string";
   const continuity = sceneNumber === 1
     ? "Establish the shared G3 pitch on the violin G string, directly over the scene."
     : sceneNumber === 2
