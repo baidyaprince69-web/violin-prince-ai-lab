@@ -245,6 +245,9 @@ const stages = [
       "Topic: " + topic + "\n" +
       "Topic brief: " + JSON.stringify(context.research_brief) + "\n\n" +
       "Write a natural 20–24-second narration of 38–56 spoken words with a strong first-three-second hook. Use only the focused idea. Be clear and conversational. Do not add unsupported technical claims. " +
+      (requiresMatchingViolinPianoG3(topic)
+        ? "SAME-PITCH ACCURACY: explicitly name G3 in the spoken narration. State that the violin open G3 string and the piano G3 key play the same pitch; do not describe the piano as Middle C/C4. "
+        : "") +
       "Return one JSON object with keys title (short specific title), hook (the exact opening words), narration (the complete 38–56-word voiceover), and facts_to_verify (claims needing independent checking). " +
       "Every value must be actual finished content, not instructions, labels, or placeholders. Do not include scene directions.",
     validate: value => {
@@ -254,6 +257,9 @@ const stages = [
       const narration = requireMeaningfulString(value.narration, "Narration", 80);
       const words = narration.split(/\s+/).filter(Boolean).length;
       if (words < 30 || words > 65) throw new Error("Narration must contain 30–65 words; received " + words + ".");
+      if (requiresMatchingViolinPianoG3(topic) && !/\bG3\b/i.test(narration)) {
+        throw new Error("Same-note violin/piano narration must explicitly identify the shared G3 pitch.");
+      }
       if (!Array.isArray(value.facts_to_verify)) throw new Error("Narration must include facts_to_verify.");
       value.facts_to_verify.forEach((claim, index) => requireMeaningfulString(claim, "Narration fact to verify " + (index + 1), 12));
     },
@@ -268,6 +274,9 @@ const stages = [
       "Brief: " + JSON.stringify(context.research_brief) + "\n" +
       "Narration: " + context.narration.narration + "\n\n" +
       "Design exactly two connected 5-second scenes for the opening half. Show visible, continuous motion in each scene (not a static image or slideshow). Keep the visuals feasible as motion graphics or carefully directed 2.5D animation. Include one clear subject, action, camera movement, lighting, and a transition. " +
+      (requiresMatchingViolinPianoG3(topic)
+        ? "CRITICAL SAME-PITCH RULE: this topic compares a violin and piano playing the same note. Use G3 for BOTH instruments. Scene 1 must explicitly show the violin open G3 string; Scene 2 must explicitly show the matching piano G3 key. Do not use Middle C/C4 or a different note for either instrument. Write G3 in both visual descriptions. "
+        : "") +
       "Return one JSON object with a scenes array of exactly two objects; each object must contain scene_number, duration_seconds, visual, motion, camera, lighting, and transition. " +
       "Write detailed, specific descriptions for this topic. Do not copy field names, instructions, ellipses, or placeholder phrases into values.\n" +
       "The two durations must total 10 seconds. Avoid requiring accurate human hand anatomy unless essential.",
@@ -305,7 +314,11 @@ const stages = [
         ...(context.research_brief.facts_to_verify ?? []),
         ...(context.narration.facts_to_verify ?? []),
       ];
+      const samePitchReviewInstruction = requiresMatchingViolinPianoG3(topic)
+        ? "MANDATORY PITCH CHECK: verify that the violin is identified as open G3 and the piano as the same G3 key. Flag any mismatch such as violin G-string versus piano Middle C/C4; they are not the same pitch. "
+        : "";
       return "TASK 5 OF 5 — QUALITY REVIEW ONLY; DO NOT REWRITE OR APPROVE FOR PRODUCTION\n" +
+        samePitchReviewInstruction +
         "Review this compact plan: " + JSON.stringify({
           topic,
           key_idea: String(context.research_brief.key_idea ?? "").slice(0, 160),
@@ -404,6 +417,33 @@ const specialistModelAssignments = stages.map((stage, index) => {
   };
 });
 
+function requiresMatchingViolinPianoG3(topicText) {
+  return /\bviolin\b/i.test(topicText) &&
+    /\bpiano\b/i.test(topicText) &&
+    /\bsame\s+(?:musical\s+)?(?:note|pitch)\b/i.test(topicText);
+}
+
+function validateMatchingViolinPianoG3(scenes, label) {
+  if (!requiresMatchingViolinPianoG3(topic)) return;
+  const sceneTexts = scenes.map(scene =>
+    [scene.visual, scene.motion].filter(Boolean).join(" ")
+  );
+  const violinUsesG3 = sceneTexts.some(text =>
+    /\bviolin\b/i.test(text) &&
+    (/\bG3\b/i.test(text) || /\bopen\s+G(?:3)?\s+string\b/i.test(text))
+  );
+  const pianoUsesG3 = sceneTexts.some(text =>
+    /\bpiano\b/i.test(text) &&
+    /\bG3\b/i.test(text)
+  );
+  if (!violinUsesG3 || !pianoUsesG3) {
+    throw new Error(
+      label + " compares a violin and piano playing the same note, so both must explicitly identify G3: " +
+      "the violin open G3 string and the matching piano G3 key. A different pitch such as Middle C/C4 is not acceptable."
+    );
+  }
+}
+
 function validateScenePair(value, firstSceneNumber) {
   if (!value || !Array.isArray(value.scenes) || value.scenes.length !== 2) {
     throw new Error("Each scene task must return exactly two scenes.");
@@ -423,6 +463,9 @@ function validateScenePair(value, firstSceneNumber) {
     }
     scene.scene_number = expectedNumber;
     scene.duration_seconds = duration;
+  }
+  if (firstSceneNumber === 1) {
+    validateMatchingViolinPianoG3(value.scenes, "Opening scenes 1–2");
   }
 }
 

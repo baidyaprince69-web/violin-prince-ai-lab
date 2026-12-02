@@ -61,7 +61,7 @@ function responseForStage(stageNumber) {
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false, returnProductionApprovalInQualityReview = false, rateLimitFirstQualityReviewAttempt = false, truncateFirstQualityReviewAttempt = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false, returnProductionApprovalInQualityReview = false, rateLimitFirstQualityReviewAttempt = false, truncateFirstQualityReviewAttempt = false, samePitchScenePair = false, mismatchedPitchScenePair = false, omitSharedPitchFromNarration = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
@@ -187,6 +187,15 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
               facts_to_verify: ["claim needing source verification"]
             }
           : responseForStage(stageNumber);
+      if (stageNumber === 2 && samePitchScenePair && !omitSharedPitchFromNarration) {
+        output.narration = "Same pitch, different tone. The violin's open G3 string keeps receiving energy from the bow, while the piano's G3 key starts with a hammer strike and then fades. Both play G3, but their vibrations develop differently.";
+      }
+      if (stageNumber === 3 && samePitchScenePair) {
+        output.scenes[0].visual = "Close-up of a violin open G3 string vibrating under the bow.";
+        output.scenes[1].visual = mismatchedPitchScenePair
+          ? "Close-up of a piano Middle C/C4 key and its strings after a hammer strike."
+          : "Close-up of the matching piano G3 key and its strings after a hammer strike.";
+      }
       response.writeHead(200, {
         "content-type": "application/json",
         "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/mock-model" : "kilo/mock-model"
@@ -241,7 +250,7 @@ async function runScenario(options) {
         ...process.env,
         FREELLMAPI_BASE_URL: gateway.baseUrl,
         RUNNER_TEMP: temporaryDirectory,
-        EVALUATION_TOPIC: "Why does a violin string keep vibrating?"
+        EVALUATION_TOPIC: options.topic ?? "Why does a violin string keep vibrating?"
       },
       stdio: ["ignore", "pipe", "pipe"]
     });
@@ -524,6 +533,55 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
     scene.lighting.length <= 120 &&
     scene.transition.length <= 120
   ));
+});
+
+
+test("same-note violin and piano scenes must identify one matching G3 pitch", async () => {
+  const result = await runScenario({
+    topic: "Why does a violin and piano sound different when playing the same note?",
+    samePitchScenePair: true
+  });
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
+  assert.match(result.report.assembledOutput.narration, /G3/i);
+  const narrationPrompt = result.requestedPrompts.find(item => item.stageNumber === 2)?.prompt ?? "";
+  assert.match(narrationPrompt, /SAME-PITCH ACCURACY/i);
+  const scenes = result.report.assembledOutput.scenes.slice(0, 2);
+  assert.match(scenes[0].visual, /violin open G3 string/i);
+  assert.match(scenes[1].visual, /piano G3 key/i);
+  const reviewPrompt = result.requestedPrompts.find(item => item.stageNumber === 5)?.prompt ?? "";
+  assert.match(reviewPrompt, /MANDATORY PITCH CHECK/i);
+});
+
+
+test("same-note violin and piano narration is rejected unless it names the shared G3 pitch", async () => {
+  const result = await runScenario({
+    topic: "Why does a violin and piano sound different when playing the same note?",
+    samePitchScenePair: true,
+    omitSharedPitchFromNarration: true
+  });
+  assert.equal(result.exitCode, 1);
+  const narrationStage = result.report.stageResults.find(stage => stage.stageId === "narration");
+  assert.equal(narrationStage.status, "failed");
+  assert.ok(narrationStage.attempts.every(attempt =>
+    /must explicitly identify the shared G3 pitch/i.test(attempt.error)
+  ));
+  assert.equal(result.report.assembledOutput, null);
+});
+
+test("same-note violin and piano scenes reject a G3 versus Middle C mismatch", async () => {
+  const result = await runScenario({
+    topic: "Why does a violin and piano sound different when playing the same note?",
+    samePitchScenePair: true,
+    mismatchedPitchScenePair: true
+  });
+  assert.equal(result.exitCode, 1);
+  const sceneStage = result.report.stageResults.find(stage => stage.stageId === "scenes_1_2");
+  assert.equal(sceneStage.status, "failed");
+  assert.ok(sceneStage.attempts.every(attempt =>
+    /must explicitly identify G3/i.test(attempt.error)
+  ));
+  assert.equal(result.report.assembledOutput, null);
 });
 
 test("partial stage outputs remain when every live-model and Auto fallback fails", async () => {
