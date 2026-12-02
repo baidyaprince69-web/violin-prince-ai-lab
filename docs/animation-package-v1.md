@@ -61,6 +61,17 @@ Each layer references an existing asset ID and contains normalized position, sca
 
 Camera moves contain numeric `from` and `to` transforms with x, y, z, and roll_deg, plus an easing value. The contract expresses creative direction; the renderer adapter is responsible for mapping it to the target engine.
 
+## Cross-instrument pitch consistency
+
+When the source topic compares a violin and piano playing the same note, the package requires one explicit shared pitch across both instruments:
+
+- Violin: open G3 string.
+- Piano: matching G3 key.
+- Scene descriptions and generated asset cues must explicitly identify G3.
+- A violin G-string reference paired with piano Middle C/C4 is a mismatch and must fail validation.
+
+This is a content-integrity check, not a visual-style preference. The source-scene validator, Animation Director asset validator, and shot validator all enforce it before a package can be accepted.
+
 ## Creator and production constraints
 
 - Use the supplied narration as the script source; the AI Lab does not synthesize voice.
