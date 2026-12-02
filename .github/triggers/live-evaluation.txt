@@ -1,2 +1,2 @@
-Live AI evaluation trigger marker. Sequence 4: generate and verify the 20-second 2.5D H.264 renderer proof.
+Live AI evaluation trigger marker. Sequence 5: rerun verified 20-second 2.5D H.264 renderer proof.
 This file is the only push path that starts quota-consuming live model evaluation.
