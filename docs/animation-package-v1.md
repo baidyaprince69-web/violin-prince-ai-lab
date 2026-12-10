@@ -87,6 +87,19 @@ The package always records:
 - `approval.creator_review_required = true`
 - `approval.publishing_authorized = false`
 
+## Procedural 2.5D renderer proof v1
+
+The AI Lab includes a separate procedural vector renderer for the current G3 violin-versus-piano package. It consumes the package's four shots, compositing layers, motion beats and camera transforms and exports:
+
+- A silent H.264 MP4 at 720×1280, 25 fps, 500 frames and 20 seconds.
+- Three unique renderer-native SVG and PNG geometry assets for the two instruments and one shared studio background.
+- Four full-resolution PNG scene keyframes.
+- A JSON render receipt with frame count, codec, duration, file size and SHA-256.
+
+The adapter maps the current Animation Director IDs `violin_g_string` and `piano_g3_key` to the renderer's authored violin-string and piano-action geometry. The two instrument-specific environment IDs currently map to one shared `studio_instrument_void` background. The locally authored `violin_body` asset is omitted only while no shot references it. If a shot references an asset without authored renderer geometry, validation fails instead of substituting generic art.
+
+This is a procedural vector proof, not photoreal image generation, a general-purpose renderer, a true-3D scene, or the creator-approved Violin Prince presenter rig. It contains no voice, music or creator-recorded violin audio. Production approval and publishing authorization remain false, and creator review is required.
+
 ## Next adapter milestone
 
-A separate renderer adapter can read this contract and produce actual layered scenes, animation, and a video file in the AI Lab. It must preserve the frame timing and creator constraints above. Moving any accepted output into the production Autopilot remains a separate, explicitly reviewed integration.
+Future adapter work can add dedicated violin and piano environments, render the full locally authored asset set, add creator-approved character rigging, and integrate approved recorded audio. Any accepted output moving into the production Autopilot remains a separate, explicitly reviewed integration.
