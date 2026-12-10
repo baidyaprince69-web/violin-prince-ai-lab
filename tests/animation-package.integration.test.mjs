@@ -95,7 +95,8 @@ async function runScenario({
   invalidCharacterAsset = false,
   mismatchedSourcePitch = false,
   omitNarrationG3 = false,
-  finalViolinCloseup = false
+  finalViolinCloseup = false,
+  finalViolinBeforePiano = false
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
   const requests = [];
@@ -185,6 +186,12 @@ async function runScenario({
       const finalScene = evaluation.assembledOutput.scenes[3];
       finalScene.visual = "A violin close-up ends with a full-body reveal from scroll through lower bout as the open G3 tone settles.";
       finalScene.motion = "The bow lifts away from the G3 string while the complete violin remains visible.";
+    }
+    if (finalViolinBeforePiano) {
+      const violinScene = evaluation.assembledOutput.scenes[2];
+      violinScene.visual = "A tight macro of the violin G3 string vibrates as the bow crosses it.";
+      violinScene.motion = "The bow lifts away from the G3 string while the violin tone settles.";
+      // Scene 4 remains a piano close-up, so Scene 3 is the final violin-featured shot.
     }
     await writeFile(path.join(temp, "evaluation.json"), JSON.stringify(evaluation));
     await writeFile(path.join(temp, "freellmapi-runtime.json"), JSON.stringify({
@@ -295,6 +302,18 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.approval.publishing_authorized, false);
   assert.match(result.report.creative_constraints.music, /creator-recorded violin audio/i);
   assert.match(result.report.creative_constraints.typography, /no subtitle cards/i);
+});
+
+test("Last violin-featured closing shot gets the full body even when Scene 4 returns to piano", async () => {
+  const result = await runScenario({ finalViolinBeforePiano: true });
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const sceneThreePrompt = result.requests[3].messages[1].content;
+  assert.match(sceneThreePrompt, /FINAL VIOLIN REVEAL/i);
+  const violinReveal = result.report.shots[2];
+  assert.equal(violinReveal.layers[0].asset_id, "violin_environment");
+  assert.equal(violinReveal.layers[1].asset_id, "violin_body");
+  assert.equal(violinReveal.motion_beats[0].target_asset_id, "violin_body");
+  assert.equal(result.report.shots[3].layers[1].asset_id, "piano_g3_key");
 });
 
 test("Final violin-featured scene selects the full violin body asset instead of another string macro", async () => {
