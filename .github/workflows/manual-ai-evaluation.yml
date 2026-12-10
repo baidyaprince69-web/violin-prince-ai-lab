@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: free-llm-evaluation
+  group: free-llm-evaluation-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
