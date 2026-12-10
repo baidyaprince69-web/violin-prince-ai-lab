@@ -59,9 +59,9 @@ Pull requests are validated by local-only Node.js and renderer tests. Both valid
 4. Enter a violin topic, or keep the default.
 5. Start the run.
 
-Start the live model evaluation with **Actions → Manual FreeLLMAPI model evaluation → Run workflow**, or update `.github/triggers/live-evaluation.txt` on `feat/2p5d-animation-package` or `feat/2p5d-renderer-proof`. Only that marker path starts provider-backed evaluation on push; ordinary code commits do not spend provider quota. The workflow never publishes anything.
+Start the live model evaluation with **Actions → Manual FreeLLMAPI model evaluation → Run workflow**, or update `.github/triggers/live-evaluation.txt` on `main` or an enabled experiment branch. For a marker push, make the commit message begin with `[live-evaluation]`; the workflow uses that explicit prefix to select the provider-backed job. Ordinary code pushes and renderer-only marker pushes do not spend model-provider quota. The workflow never publishes anything.
 
-The provider-free renderer proof can be triggered by updating `.github/triggers/renderer-proof.txt` on `feat/2p5d-renderer-proof`. It renders the saved G3 fixture without calling a model provider.
+The provider-free renderer proof can be triggered by updating `.github/triggers/renderer-proof.txt` on `main` or an enabled experiment branch with a commit message beginning `[renderer-proof]`. It renders the saved G3 fixture without calling a model provider.
 
 ## Read the report
 

@@ -11,8 +11,10 @@ on:
   # Ordinary code pushes never spend provider quota.
   push:
     branches:
+      - "main"
       - "feat/2p5d-animation-package"
       - "feat/2p5d-renderer-proof"
+      - "fix/keyless-workflow-marker-routing"
     paths:
       - ".github/triggers/live-evaluation.txt"
       - ".github/triggers/renderer-proof.txt"
@@ -103,7 +105,7 @@ jobs:
 
   evaluate:
     name: Start temporary gateway and compare models
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.modified, '.github/triggers/live-evaluation.txt'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-evaluation]'))
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -228,7 +230,7 @@ jobs:
 
   render-proof:
     name: Render saved AI-directed package (no provider calls)
-    if: github.event_name == 'push' && contains(github.event.head_commit.modified, '.github/triggers/renderer-proof.txt')
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[renderer-proof]')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
