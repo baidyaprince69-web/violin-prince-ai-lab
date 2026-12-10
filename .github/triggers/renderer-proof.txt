@@ -2,3 +2,4 @@ Renderer proof trigger. Sequence 2: run the provider-free 20-second G3 animation
 
 Trigger check: ensure the renderer-proof job runs only for [renderer-proof] commits and never starts FreeLLMAPI.
 Main-branch verification: exercise the exact [renderer-proof] commit-message gate after PR #5.
+Main verification: render the fixed G3 package fixture on main without invoking any model provider.
