@@ -285,14 +285,24 @@ const stages = [
   {
     id: "scenes_3_4",
     label: "Scenes 3–4",
-    maxTokens: 1300,
-    prompt: context =>
-      "TASK 4 OF 5 — DIRECT ONLY SCENES 3 AND 4\n" +
-      "Topic: " + topic + "\n" +
-      "Narration: " + context.narration.narration + "\n" +
-      "Opening scenes: " + JSON.stringify(context.scenes_1_2.scenes) + "\n\n" +
-      "Continue the visual story from scene 2. Do not restart the same visual. Design exactly two connected 5-second scenes that complete the explanation and land the ending. Preserve visual continuity, motion direction, palette and subject identity. " +
-      "Return one JSON object with a scenes array containing scene_number 3 and 4. Each scene must have detailed visual, observable motion, camera, lighting, and transition descriptions. Total duration for these two scenes must be 10 seconds. Do not use placeholder text.",
+    maxTokens: 1600,
+    prompt: context => {
+      const openingScenes = context.scenes_1_2.scenes.map(scene => ({
+        scene_number: scene.scene_number,
+        visual: String(scene.visual ?? "").slice(0, 120),
+        motion: String(scene.motion ?? "").slice(0, 90),
+        lighting: String(scene.lighting ?? "").slice(0, 60),
+      }));
+      return "TASK 4 OF 5 — DIRECT ONLY SCENES 3 AND 4\\n" +
+        "Topic: " + topic + "\\n" +
+        "Narration: " + context.narration.narration + "\\n" +
+        "Opening-scene continuity cues: " + JSON.stringify(openingScenes) + "\\n\\n" +
+        "Continue from scene 2; do not repeat the opening. Create exactly two connected 5-second closing scenes. Preserve the subject, palette and motion direction. " +
+        "Return only JSON: {scenes:[{scene_number:3,duration_seconds:5,visual:string,motion:string,camera:string,lighting:string,transition:string},{scene_number:4,duration_seconds:5,visual:string,motion:string,camera:string,lighting:string,transition:string}]}. " +
+        "Every field MUST be a plain-text string, especially motion; never use objects or arrays for a scene field. " +
+        "Keep visual under 35 words, motion under 25, camera under 12, lighting under 12 and transition under 10 words per scene. " +
+        "Make each value concrete, observable and specific. No analysis, preamble, markdown or placeholder text.";
+    },
     validate: value => validateScenePair(value, 3),
   },
   {
@@ -399,9 +409,18 @@ const stages = [
 // of the normal path; Auto is used only after every live Kilo candidate fails.
 const directKiloModels = selected.filter(model => model.id !== requiredModelId);
 const specialistModelAssignments = stages.map((stage, index) => {
-  const orderedDirectModels = directKiloModels.map((_, offset) =>
+  const rotatedDirectModels = directKiloModels.map((_, offset) =>
     directKiloModels[(index + offset) % directKiloModels.length]
   );
+  // The live evaluation showed the lightweight Nemotron route completing
+  // scene JSON where the larger pinned routes timed out. Prefer it for the
+  // closing-scene task when it remains in the live, zero-priced allowlist.
+  const provenSceneModel = stage.id === "scenes_3_4"
+    ? directKiloModels.find(model => model.id === "nvidia/nemotron-3.5-lightning:free")
+    : null;
+  const orderedDirectModels = provenSceneModel
+    ? [provenSceneModel, ...rotatedDirectModels.filter(model => model.id !== provenSceneModel.id)]
+    : rotatedDirectModels;
   const attemptModelIds = [
     ...orderedDirectModels.map(model => model.id),
     autoRouterModelId,
@@ -612,7 +631,7 @@ async function runStage(stage, stageIndex) {
         // same-model retry, and that retry is bounded to one per stage.
         if (attempt.finishReason === "length" && !expandedTokenRetryUsed) {
           expandedTokenRetryUsed = true;
-          attemptMaxTokens = Math.min(stage.maxTokens * 2, 2_600);
+          attemptMaxTokens = Math.min(stage.maxTokens * 2, 3_200);
           console.log(
             "Stage " + stage.id + ": the same model returned a truncated response; retrying it once with max_tokens=" +
             attemptMaxTokens + "."
