@@ -60,9 +60,75 @@ def fixture_package():
     }
 
 
+def current_ai_package():
+    document = fixture_package()
+    document["assets"] = [
+        {"id": "violin_g_string", "kind": "prop", "name": "Violin G3 string", "transparent_background": True},
+        {"id": "piano_g3_key", "kind": "prop", "name": "Piano G3 key", "transparent_background": True},
+        {"id": "violin_environment", "kind": "environment", "name": "Violin macro studio", "transparent_background": False},
+        {"id": "piano_environment", "kind": "environment", "name": "Piano action studio", "transparent_background": False},
+        {"id": "violin_body", "kind": "prop", "name": "Full violin body", "transparent_background": True},
+    ]
+    primary_by_scene = ["violin_g_string", "piano_g3_key", "violin_g_string", "piano_g3_key"]
+    environment_by_scene = ["violin_environment", "piano_environment", "violin_environment", "piano_environment"]
+    for index, shot in enumerate(document["shots"]):
+        start = index * 125
+        primary = primary_by_scene[index]
+        environment = environment_by_scene[index]
+        shot["layers"] = [
+            {"asset_id": environment, "depth": 900, "position": {"x": 0.5, "y": 0.5}, "scale": 1.0},
+            {"asset_id": primary, "depth": 520, "position": {"x": 0.52, "y": 0.53}, "scale": 1.08},
+        ]
+        shot["motion_beats"] = [
+            {"start_frame": start, "end_frame": start + 120, "target_asset_id": primary,
+             "action": "Animate the focal instrument continuously with stable geometry.",
+             "easing": "ease_in_out"},
+            {"start_frame": start + 8, "end_frame": start + 124, "target_asset_id": environment,
+             "action": "Create opposite-direction layered parallax.",
+             "easing": "linear"},
+        ]
+    return document
+
+
+
 class AnimationRendererTests(unittest.TestCase):
     def test_package_contract_accepts_four_instrument_shots(self):
         renderer.validate_package(fixture_package())
+
+
+    def test_accepts_current_five_asset_animation_director_package(self):
+        document = current_ai_package()
+        renderer.validate_package(document)
+        svg = renderer.frame_svg(document, 130)
+        self.assertIn("PIANO / G3", svg)
+        self.assertIn("piano_g3_key_action", svg)
+        self.assertIn("studio_instrument_void", svg)
+        # The unreferenced local violin-body asset is not fabricated into renderer geometry.
+        self.assertEqual(len(document["assets"]), 5)
+
+    def test_current_package_render_exports_only_supported_referenced_assets(self):
+        document = current_ai_package()
+        with tempfile.TemporaryDirectory(prefix="vp-current-render-test-") as temp:
+            root = Path(temp)
+            output = root / "proof.mp4"
+            assets_dir = root / "assets"
+            keys_dir = root / "keyframes"
+            receipt = renderer.render(document, output, 123, 6, assets_dir, keys_dir)
+            self.assertTrue(output.exists())
+            self.assertEqual(receipt["rendered_frames"], 6)
+            self.assertEqual(receipt["codec"], "h264")
+            self.assertEqual(len(list(assets_dir.glob("*.svg"))), 3)
+            self.assertEqual(len(list(assets_dir.glob("*.png"))), 3)
+            self.assertFalse(receipt["production_approval"])
+            self.assertFalse(receipt["publishing_authorized"])
+            self.assertFalse(receipt["audio_included"])
+
+    def test_current_package_rejects_referenced_violin_body_asset_without_renderer_geometry(self):
+        document = current_ai_package()
+        document["shots"][2]["layers"][-1]["asset_id"] = "violin_body"
+        document["shots"][2]["motion_beats"][0]["target_asset_id"] = "violin_body"
+        with self.assertRaisesRegex(ValueError, "no authored 2.5D asset geometry"):
+            renderer.validate_package(document)
 
     def test_rejects_narration_that_omits_shared_g3(self):
         document = fixture_package()
