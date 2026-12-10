@@ -771,14 +771,14 @@ function selectShotAssets(sceneNumber, sourceScene, assets) {
     ];
     let score = 0;
     for (const [term, weight] of weights) {
-      if (new RegExp("\\\\b" + term + "\\\\b", "i").test(sceneText) &&
-          new RegExp("\\\\b" + term + "\\\\b", "i").test(assetText)) {
+      if (new RegExp("\\b" + term + "\\b", "i").test(sceneText) &&
+          new RegExp("\\b" + term + "\\b", "i").test(assetText)) {
         score += weight;
       }
     }
-    if (/full(?: wooden)? violin body/.test(sceneText) && /\\bbody\\b/.test(assetText)) score += 20;
+    if (/full(?: wooden)? violin body/.test(sceneText) && /\bbody\b/.test(assetText)) score += 20;
     if (/piano.{0,40}(?:key|hammer|keyboard)/.test(sceneText) &&
-        /\\b(?:key|hammer|keyboard)\\b/.test(assetText)) score += 8;
+        /\b(?:key|hammer|keyboard)\b/.test(assetText)) score += 8;
     return score;
   };
 
