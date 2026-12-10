@@ -1,2 +1,2 @@
-Live AI evaluation trigger marker. Sequence 5: require G3 in spoken narration, scene prompts and asset cues.
+Live AI evaluation trigger marker. Sequence 6: require G3 in spoken narration, scene prompts and asset cues.
 This file is the only push path that starts the quota-consuming live evaluation workflow.
