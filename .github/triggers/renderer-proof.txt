@@ -1,1 +1,3 @@
 Renderer proof trigger. Sequence 2: run the provider-free 20-second G3 animation-package render and upload MP4/assets/keyframes/receipt. Do not call FreeLLMAPI or any model provider.
+
+Trigger check: ensure the renderer-proof job runs only for [renderer-proof] commits and never starts FreeLLMAPI.
