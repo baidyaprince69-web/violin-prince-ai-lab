@@ -776,3 +776,28 @@ test("unapproved routes are rejected even when the mock model returns valid JSON
   assert.equal(result.report.costPolicy.mode, "keyless-only");
   assert.equal(result.report.assembledOutput, null);
 });
+
+test("closing-scene task compacts continuity context and requires bounded string-only motion fields", async () => {
+  const result = await runScenario({
+    samePitchScenePair: true,
+    topic: "Why does a violin and piano sound different when playing the same note?"
+  });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const closingScenes = result.report.stageResults.find(stage => stage.stageId === "scenes_3_4");
+  assert.equal(closingScenes.status, "success");
+  assert.equal(closingScenes.output.scenes.length, 2);
+
+  const prompt = result.requestedPrompts.find(item => item.stageNumber === 4)?.prompt ?? "";
+  assert.ok(prompt.includes("Opening-scene continuity cues:"));
+  assert.ok(prompt.includes("Every field MUST be a plain-text string, especially motion"));
+  assert.ok(prompt.includes("Keep visual under 35 words, motion under 25"));
+  assert.ok(!prompt.includes("Opening scenes:"));
+  assert.ok(prompt.length < 1600, "closing-scene prompt should remain compact");
+
+  const firstAttempt = result.requestedTokenBudgets.find(item =>
+    item.stageNumber === 4 && item.attemptNumber === 1
+  );
+  assert.equal(firstAttempt.maxTokens, 1600);
+  assert.equal(result.report.stageResults.find(stage => stage.stageId === "quality_review").status, "success");
+});
