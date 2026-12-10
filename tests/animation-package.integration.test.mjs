@@ -9,7 +9,7 @@ import test from "node:test";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptPath = path.join(repoRoot, "scripts", "prepare-animation.mjs");
-const preferredModel = "nvidia/nemotron-3.5-super-vl:free";
+const preferredModel = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free";
 const secondModel = "vendor/other-free:free";
 
 function sourceEvaluation() {
@@ -53,22 +53,15 @@ function sourceEvaluation() {
 
 function visualBibleAndAssets() {
   return {
-    visual_style: "Premium cinematic 2.5D instrument animation with tactile materials and dimensional macro compositions.",
+    visual_style: "Premium cinematic 2.5D instrument film with tactile wood and dimensional macro compositions.",
     palette: [
-      { name: "Amber", hex: "#D99A45", usage: "Warm violin identity and highlights." },
-      { name: "Cyan", hex: "#4BBBC7", usage: "Cool piano and spectrum accents." }
+      { name: "Amber", hex: "#D99A45", usage: "Warm violin highlights." },
+      { name: "Cyan", hex: "#4BBBC7", usage: "Cool piano reflections." }
     ],
-    lighting_language: "Motivated studio key light with controlled highlights and detailed shadows.",
-    depth_language: "Separate foreground, midground and background planes for visible parallax.",
-    camera_language: "Measured macro movement with smooth spatially motivated transitions.",
-    typography_language: "Direct-on-scene typography with no subtitle cards or text panels.",
-    assets: [
-      { id: "violin_g_string", kind: "prop", name: "Violin G3 string", cue: "Violin open G3 string vibrates beside maple bridge under bow." },
-      { id: "piano_g3_key", kind: "prop", name: "Piano G3 key", cue: "Piano G3 key with felt hammer and matching strings." },
-      { id: "violin_environment", kind: "environment", name: "Violin close-up environment", cue: "Dark violin studio backdrop framing body and strings with cool reflections." },
-      { id: "piano_environment", kind: "environment", name: "Piano close-up environment", cue: "Dark piano studio backdrop framing keys and strings with warm reflections." },
-      { id: "violin_body", kind: "prop", name: "Violin body", cue: "Full violin wooden body with stable proportions and warm amber finish." }
-    ]
+    lighting_language: "Motivated warm key light with cool instrument-specific rim accents.",
+    depth_language: "Layered foreground and background planes create restrained physical parallax.",
+    camera_language: "Measured macro movement follows each instrument's physical action.",
+    typography_language: "Direct-on-scene typography with no subtitle cards or text panels."
   };
 }
 
@@ -100,7 +93,6 @@ async function runScenario({
   rateLimitFirstTask = false,
   failScene1 = false,
   invalidCharacterAsset = false,
-  invalidPitchAssets = false,
   mismatchedSourcePitch = false,
   omitNarrationG3 = false
 } = {}) {
@@ -113,7 +105,7 @@ async function runScenario({
     const body = raw ? JSON.parse(raw) : {};
     requests.push(body);
     const userPrompt = body.messages?.[1]?.content ?? "";
-    const globalTask = userPrompt.includes("shared VISUAL BIBLE and reusable ASSET LIBRARY");
+    const globalTask = userPrompt.includes("shared visual system");
     const sceneMatch = userPrompt.match(/TASK: direct ONLY Scene ([1-4])/);
     const taskId = globalTask ? "visual_bible_and_assets" : "scene_" + (sceneMatch?.[1] ?? "unknown");
     const requestedModel = body.model;
@@ -164,10 +156,7 @@ async function runScenario({
     const output = globalTask
       ? visualBibleAndAssets()
       : shotDirection(Number(sceneMatch?.[1] ?? 1), invalidFrame);
-    if (globalTask && invalidCharacterAsset) output.assets[0].kind = "character";
-    if (globalTask && invalidPitchAssets) {
-      output.assets[1].cue = "Piano Middle C key with felt hammer and matching strings.";
-    }
+    if (globalTask && invalidCharacterAsset) output.character_asset = { kind: "character", name: "Invented presenter" };
     response.end(JSON.stringify({
       id: "chatcmpl_mock_animation",
       model: routedModel,
@@ -270,6 +259,10 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.match(result.report.assets[0].continuity_lock, /Amber and Cyan/i);
   assert.equal(result.report.assets[0].transparent_background, true);
   assert.equal(result.report.assets[2].transparent_background, false);
+  assert.equal(result.report.assets[3].transparent_background, false);
+  assert.equal(result.report.assets[4].id, "violin_body");
+  assert.match(result.report.assets.find(asset => asset.id === "violin_g_string").description, /G3 string/i);
+  assert.match(result.report.assets.find(asset => asset.id === "piano_g3_key").description, /G3 key/i);
   assert.equal(result.report.shots.length, 4);
   assert.ok(result.requests[1].messages[1].content.includes("assigned locally and deterministically"));
   assert.ok(!result.requests[1].messages[1].content.includes("primary_asset_id"));
@@ -349,17 +342,10 @@ test("Animation Director rejects source scenes that compare G3 with piano Middle
   assert.match(result.stderr, /same pitch G3/i);
 });
 
-test("Animation Director rejects asset libraries that assign different pitches to the instruments", async () => {
-  const result = await runScenario({ invalidPitchAssets: true });
-  assert.equal(result.exitCode, 1);
-  assert.match(result.report.error, /reviewed G3 continuity requires distinct violin G-string and piano G3-key assets/i);
-  assert.equal(result.report.production_approval, false);
-});
-
-test("Animation Director rejects an invented presenter asset without creator-approved source material", async () => {
+test("Animation Director rejects model-supplied asset or character definitions", async () => {
   const result = await runScenario({ invalidCharacterAsset: true });
   assert.equal(result.exitCode, 1);
-  assert.match(result.report.error, /Character assets are forbidden/);
+  assert.match(result.report.error, /unrequested fields: character_asset/i);
   assert.equal(result.report.production_approval, false);
 });
 
