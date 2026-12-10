@@ -8,3 +8,4 @@ Sequence 12: verify [live-evaluation] commit prefix starts only the keyless pack
 Main live verification: retry the five-stage keyless plan, Animation Director and current-package silent render.
 Sequence 13: run a fresh keyless AI plan through the merged full-violin renderer and export a silent current-package preview.
 Sequence 14: verify the final violin-featured scene selects the full violin body asset before rendering.
+Sequence 15: live-render the last violin-featured closing scene using full-body geometry and shot-relative bow lift.
