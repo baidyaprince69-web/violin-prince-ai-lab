@@ -684,7 +684,7 @@ function finalViolinRevealSceneNumber() {
   for (let index = 2; index < scenes.length; index += 1) {
     const candidate = scenes[index] ?? {};
     const focalText = [candidate.visual ?? "", candidate.motion ?? ""].join(" ");
-    if (/\\bviolin\\b/i.test(focalText)) finalSceneNumber = index + 1;
+    if (/\bviolin\b/i.test(focalText)) finalSceneNumber = index + 1;
   }
   return finalSceneNumber;
 }
