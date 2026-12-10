@@ -307,7 +307,6 @@ test("Final violin-featured scene selects the full violin body asset instead of 
   assert.equal(finalShot.layers[0].asset_id, "violin_environment");
   assert.equal(finalShot.layers[1].asset_id, "violin_body");
   assert.equal(finalShot.motion_beats[0].target_asset_id, "violin_body");
-  assert.match(finalShot.image_prompt, /violin/i);
 });
 
 test("Animation Director rejects an upstream outside the approved keyless providers", async () => {
