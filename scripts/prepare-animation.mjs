@@ -196,9 +196,9 @@ function deterministicAssetLibrary() {
   }
   const violinPitch = descriptors.find(asset => asset.id === "violin_g_string");
   const pianoPitch = descriptors.find(asset => asset.id === "piano_g3_key");
-  if (!/\\bG3\\b/i.test(violinPitch?.cue ?? "") ||
-      !/\\bG3\\b/i.test(pianoPitch?.cue ?? "") ||
-      /middle\\s+c|\\bC4\\b/i.test(pianoPitch?.cue ?? "")) {
+  if (!/\bG3\b/i.test(violinPitch?.cue ?? "") ||
+      !/\bG3\b/i.test(pianoPitch?.cue ?? "") ||
+      /middle\s+c|\bC4\b/i.test(pianoPitch?.cue ?? "")) {
     throw new Error("The deterministic library must pair the violin G3 string with the matching piano G3 key.");
   }
   const samePitchComparison = requiresMatchingViolinPianoG3(
