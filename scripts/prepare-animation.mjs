@@ -693,6 +693,10 @@ function shotPrompt(sceneNumber, visualBible, assets) {
       ? "G3 CONTINUITY: reuse exactly the same G3 pitch reference established in Scenes 1 and 2; do not introduce another pitch."
       : "Preserve the amber violin / cyan piano visual identity.";
 
+  const finalRevealInstruction = sceneNumber === 4
+    ? "FINAL VIOLIN REVEAL: when this closing source scene features violin, frame the complete instrument from scroll through lower bout, not only a bridge/string macro. Keep the bow visible as it lifts away from the strings; settle into a composed ending."
+    : "";
+
   const sharedLook = {
     visual_style: visualBible.visual_style,
     palette: visualBible.palette,
@@ -719,6 +723,7 @@ function shotPrompt(sceneNumber, visualBible, assets) {
     "This scene: " + JSON.stringify(sourceScene) + ".",
     "Quality-review continuity: " + JSON.stringify(sourceFixes) + ".",
     pitchInstruction,
+    finalRevealInstruction,
     "Return exactly these keys: scene_number, framing, action, camera_move, lighting, transition, image_prompt, motion_prompt, continuity_cue.",
     "camera_move must be one of: push_in, pull_out, slide_left, slide_right, tilt_up, tilt_down, arc_left, arc_right.",
     "Keep framing, action, lighting, transition and continuity_cue to one short sentence each. image_prompt max 35 words; motion_prompt max 40 words.",
@@ -798,9 +803,15 @@ function selectShotAssets(sceneNumber, sourceScene, assets) {
   if (focalAssets.length === 0) throw new Error("The animation library has no focal prop or graphic assets.");
   if (environments.length === 0) throw new Error("The animation library has no matching environment layer.");
 
-  const primary = focalAssets
+  const rankedPrimary = focalAssets
     .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
+  // A violin-featured closing shot is a full-instrument reveal, not another
+  // G-string macro. Prefer the locally authored body geometry for Scene 4.
+  const finalViolinBody = sceneNumber === 4 && /\\bviolin\\b/i.test(sceneText)
+    ? focalAssets.find(asset => asset.id === "violin_body")
+    : null;
+  const primary = finalViolinBody ?? rankedPrimary;
   const background = environments
     .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
