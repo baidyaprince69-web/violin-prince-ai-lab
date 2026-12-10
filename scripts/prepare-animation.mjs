@@ -782,24 +782,25 @@ function selectShotAssets(sceneNumber, sourceScene, assets) {
     return score;
   };
 
+  // Keep each shot's background aligned with its instrument.
   const focalAssets = assets.filter(asset => asset.kind !== "environment");
+  const environments = assets.filter(asset => asset.kind === "environment");
   if (focalAssets.length === 0) throw new Error("The animation library has no focal prop or graphic assets.");
+  if (environments.length === 0) throw new Error("The animation library has no matching environment layer.");
+
   const primary = focalAssets
     .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
-  const secondary = assets
-    .filter(asset => asset.id !== primary.id)
+  const background = environments
     .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)[0]?.asset;
-  if (!secondary) throw new Error("The animation library needs a second distinct layer asset.");
-  return { primary, secondary };
+    .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
+  return { primary, background };
 }
 
 function expandCompactShot(value, sceneNumber, assets, sourceScene) {
   const startFrame = (sceneNumber - 1) * framesPerShot;
   const endFrame = startFrame + framesPerShot;
-  const { primary, secondary } = selectShotAssets(sceneNumber, sourceScene, assets);
-  const background = secondary;
+  const { primary, background } = selectShotAssets(sceneNumber, sourceScene, assets);
   const clampDepth = number => Math.max(0, Math.min(1000, Number(number) || 0));
 
   const layers = [{
