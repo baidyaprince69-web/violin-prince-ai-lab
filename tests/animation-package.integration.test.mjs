@@ -30,8 +30,14 @@ function sourceEvaluation() {
           ? "A violin open G3 string vibrates under a steady bow."
           : scene_number === 2
             ? "A piano G3 key and strings respond to the matching note."
-            : "A detailed visual direction for this instrument scene.",
-        motion: "The described object performs a clear action over the shot.",
+            : scene_number === 3
+          ? "A pull-back reveals the full violin body while its open G3 string continues resonating."
+          : "A wide piano view shows the G3 key and hammer returning after the strike.",
+        motion: scene_number === 3
+          ? "The bow lifts as the violin body remains in view and the G3 vibration fades."
+          : scene_number === 4
+            ? "The piano hammer rebounds and the G3 key rises smoothly."
+            : "The described object performs a clear action over the shot.",
         camera: "A carefully framed cinematic camera view.",
         lighting: "A motivated key light shapes the object.",
         transition: "A visual transition connects to the next scene."
@@ -60,13 +66,12 @@ function visualBibleAndAssets() {
       { id: "violin_g_string", kind: "prop", name: "Violin G3 string", cue: "Violin open G3 string vibrates beside maple bridge under bow." },
       { id: "piano_g3_key", kind: "prop", name: "Piano G3 key", cue: "Piano G3 key with felt hammer and matching strings." },
       { id: "studio_depth", kind: "environment", name: "Instrument studio", cue: "Layered dark acoustic studio with atmospheric depth and warm reflections." },
-      { id: "spectrum_lines", kind: "graphic", name: "Harmonic spectrum", cue: "Floating harmonic bars with precise spacing and amber cyan light." }
+      { id: "violin_body", kind: "prop", name: "Violin body", cue: "Full violin wooden body with stable proportions and warm amber finish." }
     ]
   };
 }
 
 function shotDirection(sceneNumber, invalidCamera = false) {
-  const primaryAsset = sceneNumber === 2 || sceneNumber === 4 ? "piano_g3_key" : "violin_g_string";
   const continuity = sceneNumber === 1
     ? "Establish the shared G3 pitch on the violin G string, directly over the scene."
     : sceneNumber === 2
@@ -76,8 +81,6 @@ function shotDirection(sceneNumber, invalidCamera = false) {
         : "Preserve the amber violin and cyan piano harmonic identities.";
   return {
     scene_number: sceneNumber,
-    primary_asset_id: primaryAsset,
-    secondary_asset_id: "studio_depth",
     framing: "Layered macro composition with the focal instrument clearly separated from the background.",
     action: "The focal instrument element moves continuously while its vibration visibly develops.",
     camera_move: invalidCamera && sceneNumber === 3 ? "unsupported" : "push_in",
@@ -244,7 +247,9 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.requests[0].model, preferredModel);
   assert.equal(result.requests[0].max_tokens, 1_000);
   assert.deepEqual(result.requests[0].reasoning, { enabled: false, effort: "none" });
-  assert.equal(result.requests[1].reasoning_effort, "low");
+  assert.equal(result.requests[1].model, preferredModel);
+  assert.deepEqual(result.requests[1].reasoning, { enabled: false, effort: "none" });
+  assert.ok(result.requests.slice(1).every(request => request.model === preferredModel));
   assert.ok(result.requests.slice(1).every(request => request.max_tokens === 800));
   assert.ok(result.requests[1].messages[1].content.toLowerCase().includes("shared g3 pitch"));
   assert.ok(result.requests[2].messages[1].content.toLowerCase().includes("shared g3 pitch"));
@@ -261,7 +266,15 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.assets[0].transparent_background, true);
   assert.equal(result.report.assets[2].transparent_background, false);
   assert.equal(result.report.shots.length, 4);
+  assert.ok(result.requests[1].messages[1].content.includes("assigned locally and deterministically"));
+  assert.ok(!result.requests[1].messages[1].content.includes("primary_asset_id"));
+  assert.deepEqual(
+    result.report.shots.map(shot => shot.layers.at(-1).asset_id),
+    ["violin_g_string", "piano_g3_key", "violin_body", "piano_g3_key"]
+  );
   for (const shot of result.report.shots) {
+    assert.equal(shot.layers.length, 2);
+    assert.notEqual(shot.layers[0].asset_id, shot.layers[1].asset_id);
     assert.equal(shot.motion_beats.length, 2);
     assert.ok(shot.motion_beats.every(beat => beat.start_frame >= shot.start_frame && beat.end_frame <= shot.end_frame_exclusive));
   }
