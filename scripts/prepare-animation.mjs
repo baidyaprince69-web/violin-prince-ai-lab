@@ -33,36 +33,16 @@ function numberInRange(value, minimum, maximum, label) {
 }
 
 function parseObject(raw) {
-  const text = String(raw ?? "")
-    .replace(/<think>[\\s\\S]*?<\\/think>/gi, "")
-    .replace(/^\\s*[\\u0060]{3}(?:json)?\\s*/i, "")
-    .replace(/\\s*[\\u0060]{3}\\s*$/, "")
-    .trim();
-  const candidates = [text];
-  const start = text.indexOf("{");
-  if (start > 0) {
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let index = start; index < text.length; index += 1) {
-      const character = text[index];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (character === "\\\\") escaped = true;
-        else if (character === '"') inString = false;
-        continue;
-      }
-      if (character === '"') inString = true;
-      else if (character === "{") depth += 1;
-      else if (character === "}") {
-        depth -= 1;
-        if (depth === 0) {
-          candidates.push(text.slice(start, index + 1));
-          break;
-        }
-      }
-    }
-  }
+  let cleaned = String(raw ?? "").trim();
+  const thinkEnd = cleaned.lastIndexOf("</think>");
+  if (thinkEnd >= 0) cleaned = cleaned.slice(thinkEnd + "</think>".length).trim();
+  cleaned = cleaned.replaceAll(String.fromCharCode(96), "").trim();
+
+  const candidates = [cleaned];
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) candidates.push(cleaned.slice(start, end + 1));
+
   for (const candidate of candidates) {
     try {
       const parsed = JSON.parse(candidate);
@@ -224,8 +204,13 @@ function deterministicAssetLibrary() {
   const samePitchComparison = requiresMatchingViolinPianoG3(
     String(evaluation.topic ?? "") + " " + String(source.narration ?? "")
   );
-  if (samePitchComparison && (!violinPitch || !pianoPitch)) {
-    throw new Error("Same-note comparison is missing a distinct violin G3 string and piano G3 key.");
+  if (samePitchComparison && (
+      !violinPitch || !pianoPitch ||
+      !/\bG3\b/i.test(violinPitch.cue) ||
+      !/\bG3\b/i.test(pianoPitch.cue) ||
+      /middle\s+c|\bC4\b/i.test(pianoPitch.cue)
+    )) {
+    throw new Error("Same-note comparison is missing a distinct violin G3 string and matching piano G3 key.");
   }
   return descriptors;
 }
@@ -689,7 +674,7 @@ function globalPrompt() {
     "Typography must appear directly over the animated scene, never in cards, panels, tiles or boxes.",
     "Do not return assets, character designs, IDs, shot plans, coordinates, analysis or markdown. Assets and layer IDs are authored locally from the verified source scenes.",
     "Source: " + JSON.stringify(sourceContext),
-  ].join("\\n");
+  ].join("\n");
 }
 
 function shotPrompt(sceneNumber, visualBible, assets) {
