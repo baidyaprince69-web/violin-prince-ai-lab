@@ -158,6 +158,10 @@ class AnimationRendererTests(unittest.TestCase):
 
     def test_rejects_unknown_asset_instead_of_substituting_violin_geometry(self):
         document = current_ai_package()
+        document["assets"].append({
+            "id": "unapproved_presenter", "kind": "prop",
+            "name": "Unapproved presenter", "transparent_background": True,
+        })
         document["shots"][2]["layers"][-1]["asset_id"] = "unapproved_presenter"
         document["shots"][2]["motion_beats"][0]["target_asset_id"] = "unapproved_presenter"
         with self.assertRaisesRegex(ValueError, "no authored 2.5D asset geometry"):
