@@ -65,7 +65,8 @@ function visualBibleAndAssets() {
     assets: [
       { id: "violin_g_string", kind: "prop", name: "Violin G3 string", cue: "Violin open G3 string vibrates beside maple bridge under bow." },
       { id: "piano_g3_key", kind: "prop", name: "Piano G3 key", cue: "Piano G3 key with felt hammer and matching strings." },
-      { id: "studio_depth", kind: "environment", name: "Instrument studio", cue: "Layered dark acoustic studio with atmospheric depth and warm reflections." },
+      { id: "violin_environment", kind: "environment", name: "Violin close-up environment", cue: "Dark violin studio backdrop framing body and strings with cool reflections." },
+      { id: "piano_environment", kind: "environment", name: "Piano close-up environment", cue: "Dark piano studio backdrop framing keys and strings with warm reflections." },
       { id: "violin_body", kind: "prop", name: "Violin body", cue: "Full violin wooden body with stable proportions and warm amber finish." }
     ]
   };
@@ -263,7 +264,7 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.project.height, 1280);
   assert.equal(result.report.project.fps, 25);
   assert.equal(result.report.project.total_frames, 500);
-  assert.equal(result.report.assets.length, 4);
+  assert.equal(result.report.assets.length, 5);
   assert.equal(result.report.assets[0].id, "violin_g_string");
   assert.match(result.report.assets[0].generation_prompt, /cinematic 2.5D instrument animation/i);
   assert.match(result.report.assets[0].continuity_lock, /Amber and Cyan/i);
@@ -276,9 +277,14 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
     result.report.shots.map(shot => shot.layers.at(-1).asset_id),
     ["violin_g_string", "piano_g3_key", "violin_body", "piano_g3_key"]
   );
+  assert.deepEqual(
+    result.report.shots.map(shot => shot.layers[0].asset_id),
+    ["violin_environment", "piano_environment", "violin_environment", "piano_environment"]
+  );
   for (const shot of result.report.shots) {
     assert.equal(shot.layers.length, 2);
     assert.notEqual(shot.layers[0].asset_id, shot.layers[1].asset_id);
+    assert.equal(shot.layers[0].asset_id.includes("violin"), shot.layers.at(-1).asset_id.includes("violin"));
     assert.equal(shot.motion_beats.length, 2);
     assert.ok(shot.motion_beats.every(beat => beat.start_frame >= shot.start_frame && beat.end_frame <= shot.end_frame_exclusive));
   }
@@ -322,7 +328,7 @@ test("Animation Director preserves the completed visual bible and assets if a la
   assert.equal(result.exitCode, 1);
   assert.equal(result.report.status, "failed");
   assert.ok(result.report.partial.visual_bible.visual_style.length > 30);
-  assert.equal(result.report.partial.assets.length, 4);
+  assert.equal(result.report.partial.assets.length, 5);
   assert.equal(result.report.partial.shots.length, 0);
   assert.match(result.markdown, /## Asset library/);
   assert.match(result.markdown, /scene_1 failed/);
@@ -362,5 +368,5 @@ test("Animation Director advances to a different model after a pinned-model rate
   assert.equal(result.exitCode, 0, result.stdout + result.stderr);
   assert.equal(result.requests[0].model, preferredModel);
   assert.equal(result.requests[1].model, secondModel);
-  assert.equal(result.report.assets.length, 4);
+  assert.equal(result.report.assets.length, 5);
 });
