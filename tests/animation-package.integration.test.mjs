@@ -255,7 +255,7 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.project.total_frames, 500);
   assert.equal(result.report.assets.length, 5);
   assert.equal(result.report.assets[0].id, "violin_g_string");
-  assert.match(result.report.assets[0].generation_prompt, /cinematic 2.5D instrument animation/i);
+  assert.match(result.report.assets[0].generation_prompt, /cinematic 2.5D instrument film/i);
   assert.match(result.report.assets[0].continuity_lock, /Amber and Cyan/i);
   assert.equal(result.report.assets[0].transparent_background, true);
   assert.equal(result.report.assets[2].transparent_background, false);
