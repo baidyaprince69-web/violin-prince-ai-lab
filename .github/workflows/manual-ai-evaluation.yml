@@ -42,10 +42,15 @@ jobs:
           node --check scripts/bootstrap.mjs
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
+          node --check scripts/evaluate-anthropic.mjs
           node --check tests/pipeline.integration.test.mjs
+          node --check tests/anthropic-smoke.integration.test.mjs
 
-      - name: Run local mock-provider regression tests
+      - name: Run existing pipeline regression tests
         run: node --test tests/pipeline.integration.test.mjs
+
+      - name: Run Anthropic Messages API mock regression tests
+        run: node --test tests/anthropic-smoke.integration.test.mjs
 
   evaluate:
     name: Start temporary gateway and compare models
@@ -115,6 +120,76 @@ jobs:
         shell: bash
         run: |
           docker rm -f freellmapi-ai-lab >/dev/null 2>&1 || true
+          rm -f "${RUNNER_TEMP}/freellmapi-config.json"
+          rm -f "${RUNNER_TEMP}/freellmapi-runtime.json"
+          rm -f "${RUNNER_TEMP}/freellmapi-api-key.txt"
+
+  anthropic-smoke:
+    name: Test Claude-style alias through FreeLLMAPI
+    needs: evaluate
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FREELLMAPI_BASE_URL: http://127.0.0.1:3001
+
+    steps:
+      - name: Check out AI Lab
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate scripts and local regression suite
+        run: |
+          node --check scripts/bootstrap.mjs
+          node --check scripts/get-gateway-key.mjs
+          node --check scripts/evaluate-anthropic.mjs
+          node --check tests/anthropic-smoke.integration.test.mjs
+          node --test tests/anthropic-smoke.integration.test.mjs
+
+      - name: Create ephemeral keyless gateway configuration
+        run: node scripts/bootstrap.mjs
+
+      - name: Pull and start temporary FreeLLMAPI gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
+          docker run -d \
+            --name freellmapi-anthropic-smoke \
+            --publish 127.0.0.1:3001:3001 \
+            --env PORT=3001 \
+            --env ENCRYPTION_KEY="$ENCRYPTION_KEY" \
+            --env FREEAPI_CONFIG_PATH=/run/secrets/freellmapi-config.json \
+            --mount "type=bind,src=${RUNNER_TEMP}/freellmapi-config.json,dst=/run/secrets/freellmapi-config.json,readonly" \
+            ghcr.io/tashfeenahmed/freellmapi:latest
+
+      - name: Wait for gateway and create ephemeral inference key
+        run: node scripts/get-gateway-key.mjs
+
+      - name: Send one Anthropic Messages API request and verify upstream
+        run: node scripts/evaluate-anthropic.mjs
+
+      - name: Upload smoke-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anthropic-compatible-api-report
+          path: |
+            ${{ runner.temp }}/anthropic-compatibility-report.md
+            ${{ runner.temp }}/anthropic-compatibility-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Stop gateway and delete temporary credentials
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f freellmapi-anthropic-smoke >/dev/null 2>&1 || true
           rm -f "${RUNNER_TEMP}/freellmapi-config.json"
           rm -f "${RUNNER_TEMP}/freellmapi-runtime.json"
           rm -f "${RUNNER_TEMP}/freellmapi-api-key.txt"

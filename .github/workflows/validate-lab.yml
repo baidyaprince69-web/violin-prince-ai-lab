@@ -38,7 +38,12 @@ jobs:
           node --check scripts/bootstrap.mjs
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
+          node --check scripts/evaluate-anthropic.mjs
           node --check tests/pipeline.integration.test.mjs
+          node --check tests/anthropic-smoke.integration.test.mjs
 
-      - name: Run local mock-provider regression tests
+      - name: Run existing pipeline regression tests
         run: node --test tests/pipeline.integration.test.mjs
+
+      - name: Run Anthropic Messages API mock regression tests
+        run: node --test tests/anthropic-smoke.integration.test.mjs
