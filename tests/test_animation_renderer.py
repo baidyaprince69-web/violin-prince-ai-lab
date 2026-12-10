@@ -103,7 +103,12 @@ class AnimationRendererTests(unittest.TestCase):
         self.assertIn("PIANO / G3", svg)
         self.assertIn("piano_g3_key_action", svg)
         self.assertIn("studio_instrument_void", svg)
-        # The unreferenced local violin-body asset is not fabricated into renderer geometry.
+        normalized = renderer._renderer_compatible_package(document)
+        self.assertEqual(
+            {asset["id"] for asset in normalized["assets"]},
+            {"violin_open_g3_string", "piano_g3_key_action", "studio_instrument_void", "spectral_comparison_arcs"},
+        )
+        # The unreferenced local violin-body asset is omitted; spectrum geometry is a built-in renderer companion.
         self.assertEqual(len(document["assets"]), 5)
 
     def test_current_package_render_exports_only_supported_referenced_assets(self):
@@ -117,8 +122,8 @@ class AnimationRendererTests(unittest.TestCase):
             self.assertTrue(output.exists())
             self.assertEqual(receipt["rendered_frames"], 6)
             self.assertEqual(receipt["codec"], "h264")
-            self.assertEqual(len(list(assets_dir.glob("*.svg"))), 3)
-            self.assertEqual(len(list(assets_dir.glob("*.png"))), 3)
+            self.assertEqual(len(list(assets_dir.glob("*.svg"))), 4)
+            self.assertEqual(len(list(assets_dir.glob("*.png"))), 4)
             self.assertFalse(receipt["production_approval"])
             self.assertFalse(receipt["publishing_authorized"])
             self.assertFalse(receipt["audio_included"])
