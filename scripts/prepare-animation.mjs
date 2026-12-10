@@ -808,7 +808,7 @@ function selectShotAssets(sceneNumber, sourceScene, assets) {
     .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
   // A violin-featured closing shot is a full-instrument reveal, not another
   // G-string macro. Prefer the locally authored body geometry for Scene 4.
-  const finalViolinBody = sceneNumber === 4 && /\\bviolin\\b/i.test(sceneText)
+  const finalViolinBody = sceneNumber === 4 && /\bviolin\b/i.test(sceneText)
     ? focalAssets.find(asset => asset.id === "violin_body")
     : null;
   const primary = finalViolinBody ?? rankedPrimary;
