@@ -1,6 +1,12 @@
 name: Manual FreeLLMAPI model evaluation
 
 on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/manual-ai-evaluation.yml"
+      - ".github/workflows/validate-lab.yml"
   workflow_dispatch:
     inputs:
       topic:
@@ -17,8 +23,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Syntax and local mock-provider tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out lab
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check scripts/bootstrap.mjs
+          node --check scripts/get-gateway-key.mjs
+          node --check scripts/evaluate.mjs
+          node --check tests/pipeline.integration.test.mjs
+
+      - name: Run local mock-provider regression tests
+        run: node --test tests/pipeline.integration.test.mjs
+
   evaluate:
     name: Start temporary gateway and compare models
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:

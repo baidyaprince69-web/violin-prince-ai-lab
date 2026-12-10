@@ -51,17 +51,23 @@ function responseForStage(stageNumber) {
     };
   }
   return {
+    narration_visual_alignment: "The narration's bow-versus-hammer explanation is represented by the energy-input comparison in the scenes.",
+    continuity_summary: "The same string subject, energy-pulse motif, and warm-rim studio lighting connect the four scenes.",
+    timing_summary: "Four five-second scenes total twenty seconds, matching the intended short-form structure.",
     issues: [],
     continuity_notes: ["The four shots keep the same visual language and causal explanation."],
-    facts_to_verify: ["Confirm all scientific claims against reliable sources."],
+    facts_to_verify: ["Confirm the bow-driven and hammer-driven vibration comparison against reliable sources."],
     suggested_fixes: []
   };
 }
 
-async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false } = {}) {
+async function startMockGateway({ failFirstNarrationAttempt = false, failAllClosingSceneAttempts = false, reportUnapprovedRouteForFirstStage = false, returnPlaceholderForTopicBrief = false, truncateFirstTopicBrief = false, failFirstTopicBriefAttempt = false, truncateSecondTopicBriefAttempt = false, returnInvalidQualityReview = false, returnProductionApprovalInQualityReview = false, rateLimitFirstQualityReviewAttempt = false, truncateFirstQualityReviewAttempt = false } = {}) {
   const stageAttempts = new Map();
   const requestedModels = [];
   const requestedTokenBudgets = [];
+  const requestedReasoningEfforts = [];
+  const requestedReasoningSettings = [];
+  const requestedPrompts = [];
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/v1/models") {
       // FreeLLMAPI's unified model list exposes canonical IDs, not necessarily
@@ -83,9 +89,16 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
       for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw);
       requestedModels.push(body.model);
+      requestedReasoningEfforts.push(body.reasoning_effort ?? null);
+      requestedReasoningSettings.push({
+        modelId: body.model,
+        reasoning: body.reasoning ?? null,
+        reasoningEffort: body.reasoning_effort ?? null
+      });
       const userPrompt = body.messages.find(message => message.role === "user")?.content ?? "";
       const stageMatch = userPrompt.match(/TASK (\d) OF 5/);
       const stageNumber = stageMatch ? Number(stageMatch[1]) : 0;
+      requestedPrompts.push({ stageNumber, prompt: userPrompt });
       const attemptKey = "stage-" + stageNumber;
       const attemptNumber = (stageAttempts.get(attemptKey) ?? 0) + 1;
       stageAttempts.set(attemptKey, attemptNumber);
@@ -110,6 +123,15 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
         return;
       }
 
+      if (rateLimitFirstQualityReviewAttempt && stageNumber === 5 && attemptNumber === 1) {
+        response.writeHead(429, {
+          "content-type": "application/json",
+          "retry-after": "1"
+        });
+        response.end(JSON.stringify({ error: { message: "mock rate limit; retry shortly" } }));
+        return;
+      }
+
       const shouldTruncateTopicBrief =
         (truncateFirstTopicBrief && stageNumber === 1 && attemptNumber === 1) ||
         (truncateSecondTopicBriefAttempt && stageNumber === 1 && attemptNumber === 2);
@@ -129,14 +151,42 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
         return;
       }
 
-      const output = returnPlaceholderForTopicBrief && stageNumber === 1
+      if (truncateFirstQualityReviewAttempt && stageNumber === 5 && attemptNumber === 1) {
+        response.writeHead(200, {
+          "content-type": "application/json",
+          "x-routed-via": "kilo/mock-model"
+        });
+        response.end(JSON.stringify({
+          model: body.model,
+          choices: [{
+            finish_reason: "length",
+            message: { content: '{"narration_visual_alignment":"The narration' }
+          }],
+          usage: { prompt_tokens: 80, completion_tokens: body.max_tokens, total_tokens: 80 + body.max_tokens }
+        }));
+        return;
+      }
+
+      const output = returnInvalidQualityReview && stageNumber === 5
         ? {
-            key_idea: "one sentence",
-            candidate_claims: ["short claim 1", "short claim 2"],
-            analogy: "one visual analogy",
-            facts_to_verify: ["claim needing source verification"]
+            narration_visual_alignment: "",
+            continuity_summary: "",
+            timing_summary: "",
+            issues: [],
+            continuity_notes: [],
+            facts_to_verify: [],
+            suggested_fixes: []
           }
-        : responseForStage(stageNumber);
+        : returnProductionApprovalInQualityReview && stageNumber === 5
+          ? { ...responseForStage(stageNumber), production_approval: true }
+          : returnPlaceholderForTopicBrief && stageNumber === 1
+          ? {
+              key_idea: "one sentence",
+              candidate_claims: ["short claim 1", "short claim 2"],
+              analogy: "one visual analogy",
+              facts_to_verify: ["claim needing source verification"]
+            }
+          : responseForStage(stageNumber);
       response.writeHead(200, {
         "content-type": "application/json",
         "x-routed-via": reportUnapprovedRouteForFirstStage && stageNumber === 1 ? "google/mock-model" : "kilo/mock-model"
@@ -162,6 +212,9 @@ async function startMockGateway({ failFirstNarrationAttempt = false, failAllClos
     baseUrl: "http://127.0.0.1:" + address.port,
     requestedModels,
     requestedTokenBudgets,
+    requestedReasoningEfforts,
+    requestedReasoningSettings,
+    requestedPrompts,
     close: () => new Promise(resolve => server.close(resolve))
   };
 }
@@ -176,7 +229,9 @@ async function runScenario(options) {
         mode: "keyless-only",
         personalProviderKeysIncluded: false,
         allowedPlatforms: ["kilo", "ovh", "aihorde"],
-        allowedKiloModels: MOCK_KILO_MODEL_IDS
+        allowedKiloModels: MOCK_KILO_MODEL_IDS,
+        reasoningDisabledModelIds: ["vendor/model-alpha:free"],
+        reasoningLowEffortModelIds: ["vendor/model-beta:free"]
       }
     }), { mode: 0o600 });
 
@@ -216,7 +271,10 @@ async function runScenario(options) {
       stdout,
       stderr,
       requestedModels: gateway.requestedModels,
-      requestedTokenBudgets: gateway.requestedTokenBudgets
+      requestedTokenBudgets: gateway.requestedTokenBudgets,
+      requestedReasoningEfforts: gateway.requestedReasoningEfforts,
+      requestedReasoningSettings: gateway.requestedReasoningSettings,
+      requestedPrompts: gateway.requestedPrompts
     };
   } finally {
     await gateway.close();
@@ -241,6 +299,18 @@ async function runBootstrapScenario() {
       context_length: 32768
     },
     {
+      id: "vendor/model-instant:free",
+      name: "Instant Free Model",
+      created: 10,
+      preferredIndex: 99,
+      isFree: true,
+      pricing: { prompt: "0", completion: "0" },
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+      supported_parameters: ["max_tokens", "reasoning"],
+      opencode: { variants: { instant: { reasoning: { enabled: false, effort: "none" } } } },
+      context_length: 32768
+    },
+    {
       id: "vendor/model-beta:free",
       name: "Beta Free",
       created: 30,
@@ -248,7 +318,8 @@ async function runBootstrapScenario() {
       isFree: true,
       pricing: { prompt: "0", completion: "0" },
       architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-      supported_parameters: ["max_tokens", "tools"],
+      supported_parameters: ["max_tokens", "tools", "reasoning_effort"],
+      opencode: { variants: { low: { reasoning: { enabled: true, effort: "low" } } } },
       context_length: 65536
     },
     {
@@ -346,15 +417,23 @@ test("bootstrap imports only live, zero-priced Kilo text models and keeps every 
   assert.deepEqual(
     result.config.models.map(item => ({ platform: item.platform, modelId: item.modelId })),
     [
-      { platform: "kilo", modelId: "vendor/model-alpha:free" },
+      { platform: "kilo", modelId: "vendor/model-instant:free" },
       { platform: "kilo", modelId: "vendor/model-beta:free" },
+      { platform: "kilo", modelId: "vendor/model-alpha:free" },
       { platform: "kilo", modelId: "kilo-auto/free" }
     ]
   );
   assert.deepEqual(result.runtime.costPolicy.allowedKiloModels, [
-    "vendor/model-alpha:free",
+    "vendor/model-instant:free",
     "vendor/model-beta:free",
+    "vendor/model-alpha:free",
     "kilo-auto/free"
+  ]);
+  assert.deepEqual(result.runtime.costPolicy.reasoningDisabledModelIds, [
+    "vendor/model-instant:free"
+  ]);
+  assert.deepEqual(result.runtime.costPolicy.reasoningLowEffortModelIds, [
+    "vendor/model-beta:free"
   ]);
   assert.equal(result.observedAuthorization, undefined);
   assert.equal(result.runtime.costPolicy.mode, "keyless-only");
@@ -423,6 +502,23 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   assert.equal(result.report.finalValidation.sceneDurationSeconds, 20);
   assert.equal(result.report.finalValidation.motionFieldsComplete, true);
   assert.equal(result.report.assembledOutput.production_approval, false);
+  assert.equal(result.report.finalValidation.qualityReviewComplete, true);
+  assert.ok(result.report.assembledOutput.quality_review.narration_visual_alignment);
+
+  const reviewPrompt = result.requestedPrompts.find(item => item.stageNumber === 5)?.prompt;
+  assert.ok(reviewPrompt, "the mock gateway should receive the fifth-stage review prompt");
+  const payloadStart = reviewPrompt.indexOf("{");
+  const payloadEnd = reviewPrompt.indexOf("\n\n", payloadStart);
+  assert.ok(payloadStart >= 0 && payloadEnd > payloadStart, "review prompt should contain a compact JSON payload");
+  const reviewPayload = JSON.parse(reviewPrompt.slice(payloadStart, payloadEnd));
+  assert.equal(reviewPayload.scenes.length, 4);
+  assert.ok(reviewPayload.scenes.every(scene =>
+    scene.visual.length <= 220 &&
+    scene.motion.length <= 180 &&
+    scene.camera.length <= 120 &&
+    scene.lighting.length <= 120 &&
+    scene.transition.length <= 120
+  ));
 });
 
 test("partial stage outputs remain when every live-model and Auto fallback fails", async () => {
@@ -517,6 +613,91 @@ test("a 404 advances to the next live model, then a truncated response retries t
     [900, 900, 1800]
   );
   assert.ok(result.report.stageResults.every(stage => stage.status === "success"));
+});
+
+test("a malformed or empty quality review prevents pipeline success and withholds the assembled plan", async () => {
+  const result = await runScenario({ returnInvalidQualityReview: true });
+
+  assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+  for (const stageId of ["research_brief", "narration", "scenes_1_2", "scenes_3_4"]) {
+    assert.equal(result.report.stageResults.find(stage => stage.stageId === stageId).status, "success");
+  }
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "failed");
+  assert.equal(review.attempts.length, 3);
+  assert.ok(review.attempts.every(attempt => /too short|concrete continuity note|unresolved fact/i.test(attempt.error)));
+  assert.equal(result.report.assembledOutput, null);
+  assert.equal(result.report.finalValidation, null);
+});
+
+test("quality review rejects extra fields that could imply approval or verification", async () => {
+  const result = await runScenario({ returnProductionApprovalInQualityReview: true });
+
+  assert.equal(result.exitCode, 1, result.stdout + result.stderr);
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "failed");
+  assert.equal(review.attempts.length, 3);
+  assert.ok(review.attempts.every(attempt =>
+    attempt.error.includes("unsupported fields: production_approval")
+  ));
+  assert.equal(result.report.assembledOutput, null);
+  assert.equal(result.report.finalValidation, null);
+});
+
+test("all specialist calls use only catalog-declared reasoning controls", async () => {
+  const result = await runScenario({});
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(result.requestedReasoningSettings.length, 5);
+  assert.ok(result.requestedReasoningSettings.every((setting, index) =>
+    setting.modelId === (index % 2 === 0
+      ? "vendor/model-alpha:free"
+      : "vendor/model-beta:free")
+  ));
+  assert.ok(result.requestedReasoningSettings.every(setting =>
+    setting.modelId === "vendor/model-alpha:free"
+      ? JSON.stringify(setting.reasoning) === JSON.stringify({ enabled: false, effort: "none" }) &&
+        setting.reasoningEffort === null
+      : setting.reasoning === null && setting.reasoningEffort === "low"
+  ));
+  assert.ok(result.report.stageResults.every(stage =>
+    stage.attempts.every(attempt =>
+      attempt.reasoningControl === (
+        attempt.modelId === "vendor/model-alpha:free" ? "disabled" :
+        attempt.modelId === "vendor/model-beta:free" ? "low" :
+        "provider-default"
+      )
+    )
+  ));
+});
+
+test("quality review retries one HTTP 429 on the same model using the bounded Retry-After", async () => {
+  const result = await runScenario({ rateLimitFirstQualityReviewAttempt: true });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "success");
+  assert.equal(review.attempts.length, 2);
+  assert.equal(review.attempts[0].httpStatus, 429);
+  assert.match(review.attempts[0].error, /HTTP 429/);
+  assert.equal(review.attempts[1].status, "success");
+  assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
+  assert.deepEqual(review.attempts.map(attempt => attempt.maxTokens), [400, 400]);
+  assert.equal(result.report.assembledOutput.quality_review.continuity_notes.length, 1);
+});
+
+test("quality review retries a truncated compact response once with a smaller expanded token budget", async () => {
+  const result = await runScenario({ truncateFirstQualityReviewAttempt: true });
+
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const review = result.report.stageResults.find(stage => stage.stageId === "quality_review");
+  assert.equal(review.status, "success");
+  assert.equal(review.attempts.length, 2);
+  assert.equal(review.attempts[0].finishReason, "length");
+  assert.equal(review.attempts[0].maxTokens, 400);
+  assert.equal(review.attempts[1].maxTokens, 800);
+  assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
+  assert.equal(review.attempts[1].status, "success");
 });
 
 test("unapproved routes are rejected even when the mock model returns valid JSON", async () => {
