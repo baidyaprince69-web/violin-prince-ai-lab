@@ -39,11 +39,16 @@ jobs:
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
           node --check scripts/evaluate-anthropic.mjs
+          node --check scripts/prepare-animation.mjs
           node --check tests/pipeline.integration.test.mjs
           node --check tests/anthropic-smoke.integration.test.mjs
+          node --check tests/animation-package.integration.test.mjs
 
       - name: Run existing pipeline regression tests
         run: node --test tests/pipeline.integration.test.mjs
 
       - name: Run Anthropic Messages API mock regression tests
         run: node --test tests/anthropic-smoke.integration.test.mjs
+
+      - name: Run 2.5D animation-package regression tests
+        run: node --test tests/animation-package.integration.test.mjs
