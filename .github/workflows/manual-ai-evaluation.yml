@@ -97,7 +97,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: violin-prince-renderer-pr-proof
-          path: "${RUNNER_TEMP}/animation-render/**"
+          path: "${{ runner.temp }}/animation-render/**"
           if-no-files-found: error
           retention-days: 14
 
