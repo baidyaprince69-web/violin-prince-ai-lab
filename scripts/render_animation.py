@@ -119,8 +119,12 @@ def _collect_violin_body_ranges(document):
         layer = next((item for item in shot.get("layers", [])
                       if isinstance(item, dict) and item.get("asset_id") == "violin_body"), None)
         if layer is not None:
-            ranges.append((int(shot.get("start_frame", 0)),
-                           int(shot.get("end_frame_exclusive", 0)), dict(layer)))
+            start = int(shot.get("start_frame", 0))
+            end = int(shot.get("end_frame_exclusive", 0))
+            animated_layer = dict(layer)
+            animated_layer["_animation_start_frame"] = start
+            animated_layer["_animation_end_frame"] = end
+            ranges.append((start, end, animated_layer))
     return ranges
 
 
@@ -139,7 +143,10 @@ def _violin_body_group(frame=499, layer=None):
     position = layer.get("position") if isinstance(layer.get("position"), dict) else {}
     x, y = float(position.get("x", 0.5)), float(position.get("y", 0.5))
     scale = float(layer.get("scale", 1.0))
-    progress = max(0.0, min(1.0, (float(frame) - 375.0) / 124.0))
+    animation_start = float(layer.get("_animation_start_frame", 375))
+    animation_end = float(layer.get("_animation_end_frame", 500))
+    progress = max(0.0, min(1.0, (float(frame) - animation_start) /
+                            max(1.0, animation_end - animation_start - 1.0)))
     camera_scale, bow_y = 1.055 - (0.075 * progress), 770.0 - (72.0 * progress)
     tx, ty = (x - 0.5) * 720.0, (y - 0.5) * 1280.0
     transform = (f"translate({tx:.2f} {ty:.2f}) translate(360 640) "

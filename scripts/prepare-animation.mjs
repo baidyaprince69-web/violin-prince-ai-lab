@@ -677,6 +677,18 @@ function globalPrompt() {
   ].join("\n");
 }
 
+function finalViolinRevealSceneNumber() {
+  const scenes = Array.isArray(source.scenes) ? source.scenes : [];
+  let finalSceneNumber = 0;
+  // Reserve the reveal for the closing half; it may be Scene 3 or Scene 4.
+  for (let index = 2; index < scenes.length; index += 1) {
+    const candidate = scenes[index] ?? {};
+    const focalText = [candidate.visual ?? "", candidate.motion ?? ""].join(" ");
+    if (/\bviolin\b/i.test(focalText)) finalSceneNumber = index + 1;
+  }
+  return finalSceneNumber;
+}
+
 function shotPrompt(sceneNumber, visualBible, assets) {
   const scene = source.scenes[sceneNumber - 1];
   const startFrame = (sceneNumber - 1) * framesPerShot;
@@ -693,8 +705,8 @@ function shotPrompt(sceneNumber, visualBible, assets) {
       ? "G3 CONTINUITY: reuse exactly the same G3 pitch reference established in Scenes 1 and 2; do not introduce another pitch."
       : "Preserve the amber violin / cyan piano visual identity.";
 
-  const finalRevealInstruction = sceneNumber === 4
-    ? "FINAL VIOLIN REVEAL: when this closing source scene features violin, frame the complete instrument from scroll through lower bout, not only a bridge/string macro. Keep the bow visible as it lifts away from the strings; settle into a composed ending."
+  const finalRevealInstruction = sceneNumber === finalViolinRevealSceneNumber()
+    ? "FINAL VIOLIN REVEAL: this is the last violin-featured shot in the closing half. Frame the complete instrument from scroll through lower bout, not only a bridge/string macro. Keep the bow visible as it lifts away from the strings; settle into a composed ending."
     : "";
 
   const sharedLook = {
@@ -806,9 +818,10 @@ function selectShotAssets(sceneNumber, sourceScene, assets) {
   const rankedPrimary = focalAssets
     .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
-  // A violin-featured closing shot is a full-instrument reveal, not another
-  // G-string macro. Prefer the locally authored body geometry for Scene 4.
-  const finalViolinBody = sceneNumber === 4 && /\bviolin\b/i.test(sceneText)
+  // The last violin-featured shot in the closing half is the full-instrument
+  // reveal, even when the model placed a piano comparison after it.
+  const finalViolinBody = sceneNumber === finalViolinRevealSceneNumber() &&
+      /\bviolin\b/i.test(sceneText)
     ? focalAssets.find(asset => asset.id === "violin_body")
     : null;
   const primary = finalViolinBody ?? rankedPrimary;
