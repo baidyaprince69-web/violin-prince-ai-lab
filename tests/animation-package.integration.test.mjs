@@ -181,7 +181,11 @@ async function runScenario({
   try {
     const evaluation = sourceEvaluation();
     if (mismatchedSourcePitch) {
-      evaluation.assembledOutput.scenes[1].visual = "A piano Middle C/C4 key and strings respond to the hammer strike.";
+      const pianoScenes = evaluation.assembledOutput.scenes.filter(scene => /piano/i.test(scene.visual));
+      for (const scene of pianoScenes) {
+        scene.visual = "A piano Middle C/C4 key and strings respond to the hammer strike.";
+        scene.motion = "The Middle C/C4 hammer strike rebounds while the key returns to rest.";
+      }
     }
     if (omitNarrationG3) {
       evaluation.assembledOutput.narration = "A violin and piano can play the same pitch yet sound different because the violin sustains its tone through bowing while the piano string is struck and fades.";
