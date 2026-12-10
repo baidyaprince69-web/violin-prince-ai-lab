@@ -94,7 +94,8 @@ async function runScenario({
   failScene1 = false,
   invalidCharacterAsset = false,
   mismatchedSourcePitch = false,
-  omitNarrationG3 = false
+  omitNarrationG3 = false,
+  finalViolinCloseup = false
 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "vp-animation-package-"));
   const requests = [];
@@ -179,6 +180,11 @@ async function runScenario({
     }
     if (omitNarrationG3) {
       evaluation.assembledOutput.narration = "A violin and piano can play the same pitch yet sound different because the violin sustains its tone through bowing while the piano string is struck and fades.";
+    }
+    if (finalViolinCloseup) {
+      const finalScene = evaluation.assembledOutput.scenes[3];
+      finalScene.visual = "A violin close-up ends with a full-body reveal from scroll through lower bout as the open G3 tone settles.";
+      finalScene.motion = "The bow lifts away from the G3 string while the complete violin remains visible.";
     }
     await writeFile(path.join(temp, "evaluation.json"), JSON.stringify(evaluation));
     await writeFile(path.join(temp, "freellmapi-runtime.json"), JSON.stringify({
@@ -289,6 +295,19 @@ test("Animation Director makes five bounded calls and assembles a validated 2.5D
   assert.equal(result.report.approval.publishing_authorized, false);
   assert.match(result.report.creative_constraints.music, /creator-recorded violin audio/i);
   assert.match(result.report.creative_constraints.typography, /no subtitle cards/i);
+});
+
+test("Final violin-featured scene selects the full violin body asset instead of another string macro", async () => {
+  const result = await runScenario({ finalViolinCloseup: true });
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  const finalPrompt = result.requests[4].messages[1].content;
+  assert.match(finalPrompt, /FINAL VIOLIN REVEAL/i);
+  assert.match(finalPrompt, /complete instrument from scroll through lower bout/i);
+  const finalShot = result.report.shots[3];
+  assert.equal(finalShot.layers[0].asset_id, "violin_environment");
+  assert.equal(finalShot.layers[1].asset_id, "violin_body");
+  assert.equal(finalShot.motion_beats[0].target_asset_id, "violin_body");
+  assert.match(finalShot.image_prompt, /violin/i);
 });
 
 test("Animation Director rejects an upstream outside the approved keyless providers", async () => {
