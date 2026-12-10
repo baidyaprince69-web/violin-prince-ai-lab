@@ -128,10 +128,42 @@ class AnimationRendererTests(unittest.TestCase):
             self.assertFalse(receipt["publishing_authorized"])
             self.assertFalse(receipt["audio_included"])
 
-    def test_current_package_rejects_referenced_violin_body_asset_without_renderer_geometry(self):
+    def test_referenced_violin_body_gets_distinct_authored_geometry_and_asset_exports(self):
         document = current_ai_package()
-        document["shots"][2]["layers"][-1]["asset_id"] = "violin_body"
-        document["shots"][2]["motion_beats"][0]["target_asset_id"] = "violin_body"
+        final_shot = document["shots"][3]
+        final_shot["layers"][0]["asset_id"] = "violin_environment"
+        final_shot["layers"][-1]["asset_id"] = "violin_body"
+        final_shot["motion_beats"][0]["target_asset_id"] = "violin_body"
+        final_shot["motion_beats"][1]["target_asset_id"] = "violin_environment"
+
+        renderer.validate_package(document)
+        svg = renderer.frame_svg(document, 450)
+        self.assertIn('data-vector-asset="violin-body"', svg)
+        self.assertIn('id="vp-full-violin-body"', svg)
+        self.assertIn('visibility="hidden"', svg)
+        self.assertIn('id="vp-bow-lift"', svg)
+
+        with tempfile.TemporaryDirectory(prefix="vp-full-violin-render-test-") as temp:
+            root = Path(temp)
+            receipt = renderer.render(document, root / "body.mp4", 375, 6,
+                                      root / "assets", root / "keyframes")
+            self.assertEqual(receipt["asset_count"], 5)
+            self.assertTrue((root / "assets" / "violin_body.svg").exists())
+            self.assertTrue((root / "assets" / "violin_body.png").exists())
+            self.assertEqual(len(list((root / "assets").glob("*.svg"))), 5)
+            self.assertEqual(len(list((root / "assets").glob("*.png"))), 5)
+            self.assertFalse(receipt["production_approval"])
+            self.assertFalse(receipt["publishing_authorized"])
+            self.assertFalse(receipt["audio_included"])
+
+    def test_rejects_unknown_asset_instead_of_substituting_violin_geometry(self):
+        document = current_ai_package()
+        document["assets"].append({
+            "id": "unapproved_presenter", "kind": "prop",
+            "name": "Unapproved presenter", "transparent_background": True,
+        })
+        document["shots"][2]["layers"][-1]["asset_id"] = "unapproved_presenter"
+        document["shots"][2]["motion_beats"][0]["target_asset_id"] = "unapproved_presenter"
         with self.assertRaisesRegex(ValueError, "no authored 2.5D asset geometry"):
             renderer.validate_package(document)
 
