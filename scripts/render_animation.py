@@ -79,6 +79,14 @@ def _renderer_compatible_package(document):
         if normalized_id not in seen:
             normalized_assets.append(asset)
             seen.add(normalized_id)
+    if "spectral_comparison_arcs" not in seen:
+        normalized_assets.append({
+            "id": "spectral_comparison_arcs",
+            "kind": "graphic",
+            "name": "Spectral Comparison Arcs",
+            "transparent_background": True,
+        })
+        seen.add("spectral_comparison_arcs")
     adapted["assets"] = normalized_assets
 
     for shot in adapted.get("shots", []):
