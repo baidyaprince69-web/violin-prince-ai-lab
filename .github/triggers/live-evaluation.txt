@@ -1,4 +1,5 @@
-Live AI evaluation trigger marker. Sequence 8: require G3 in spoken narration, scene prompts and asset cues.
+Live AI evaluation trigger marker. Sequence 9: require G3 in spoken narration, scene prompts and asset cues.
 This file is the only push path that starts the quota-consuming live evaluation workflow.
 
 Sequence 8: bind shot assets locally and avoid free-model asset-ID selection.
+Sequence 9: match every shot's environment layer to its violin or piano instrument.
