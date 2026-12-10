@@ -5,3 +5,4 @@ Sequence 10: bind shot assets locally and avoid free-model asset-ID selection.
 Sequence 9: match every shot's environment layer to its violin or piano instrument.
 Sequence 10: request only compact visual language from the model; locally validate violin/piano G3 assets and layer pairing.
 Sequence 12: verify [live-evaluation] commit prefix starts only the keyless package-to-render pipeline.
+Main live verification: retry the five-stage keyless plan, Animation Director and current-package silent render.
