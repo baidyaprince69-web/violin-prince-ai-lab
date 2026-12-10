@@ -156,6 +156,24 @@ class AnimationRendererTests(unittest.TestCase):
             self.assertFalse(receipt["publishing_authorized"])
             self.assertFalse(receipt["audio_included"])
 
+    def test_bow_lift_animation_uses_the_full_violin_shots_own_frame_range(self):
+        document = current_ai_package()
+        violin_shot = document["shots"][2]
+        violin_shot["layers"][-1]["asset_id"] = "violin_body"
+        violin_shot["motion_beats"][0]["target_asset_id"] = "violin_body"
+
+        renderer.validate_package(document)
+        early_svg = renderer.frame_svg(document, 251)
+        late_svg = renderer.frame_svg(document, 374)
+        import re
+        pattern = r'id="vp-bow-lift" transform="translate\\(0 ([0-9.]+)\\)"'
+        early = re.search(pattern, early_svg)
+        late = re.search(pattern, late_svg)
+        self.assertIsNotNone(early)
+        self.assertIsNotNone(late)
+        self.assertGreater(float(early.group(1)), float(late.group(1)))
+        self.assertIn('data-vector-asset="violin-body"', late_svg)
+
     def test_rejects_unknown_asset_instead_of_substituting_violin_geometry(self):
         document = current_ai_package()
         document["assets"].append({
