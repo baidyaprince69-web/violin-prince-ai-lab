@@ -441,6 +441,10 @@ const orderedModels = [
   ),
 ];
 const maxDirectCandidates = Math.min(4, orderedModels.length);
+// The live run showed Nemotron Lightning is the responsive, schema-capable scene model.
+// Prefer it for each independent shot when it remains in the verified free catalog.
+const preferredShotModel = orderedModels.find(id => /nemotron-3\.5-lightning:free$/i.test(id)) ?? orderedModels[0];
+const preferredShotRotation = Math.max(0, orderedModels.indexOf(preferredShotModel));
 const continuityFixes = makeContinuityFixes(source);
 const report = {
   status: "failed",
@@ -687,12 +691,6 @@ function shotPrompt(sceneNumber, visualBible, assets) {
     camera_language: visualBible.camera_language,
     typography_language: visualBible.typography_language,
   };
-  const assetCandidates = assets.map(asset => ({
-    id: asset.id,
-    kind: asset.kind,
-    name: asset.name,
-    continuity_lock: asset.continuity_lock,
-  }));
   const sourceScene = {
     visual: String(scene.visual).slice(0, 220),
     motion: String(scene.motion).slice(0, 150),
@@ -705,13 +703,13 @@ function shotPrompt(sceneNumber, visualBible, assets) {
     "TASK: direct ONLY Scene " + sceneNumber + " of a four-shot cinematic 2.5D animation.",
     "Return a very compact JSON object. Do not return layer arrays, coordinates, frame numbers, or explanatory prose; the local assembler supplies those deterministically.",
     "Exact shot timing: 25 fps, frames " + startFrame + " to " + (endFrame - 1) + " inclusive.",
-    "Choose primary_asset_id (the focal object; not an environment) and secondary_asset_id (a different existing asset) from this list only: " + JSON.stringify(assetCandidates) + ".",
+    "Asset IDs are assigned locally and deterministically from the approved reusable library; do not return or invent asset IDs.",
     "Shared look: " + JSON.stringify(sharedLook) + ".",
     "Source narration: " + source.narration,
     "This scene: " + JSON.stringify(sourceScene) + ".",
     "Quality-review continuity: " + JSON.stringify(sourceFixes) + ".",
     pitchInstruction,
-    "Return exactly these keys: scene_number, primary_asset_id, secondary_asset_id, framing, action, camera_move, lighting, transition, image_prompt, motion_prompt, continuity_cue.",
+    "Return exactly these keys: scene_number, framing, action, camera_move, lighting, transition, image_prompt, motion_prompt, continuity_cue.",
     "camera_move must be one of: push_in, pull_out, slide_left, slide_right, tilt_up, tilt_down, arc_left, arc_right.",
     "Keep framing, action, lighting, transition and continuity_cue to one short sentence each. image_prompt max 35 words; motion_prompt max 40 words.",
     "Describe visible continuous object motion, layered parallax and a motivated camera movement. No slideshow. No cards, panels, replacement presenter, synthetic voice or replacement music.",
@@ -719,21 +717,13 @@ function shotPrompt(sceneNumber, visualBible, assets) {
   ].join("\n");
 }
 
-function validateCompactShot(value, sceneNumber, assetIds, assets, source) {
+function validateCompactShot(value, sceneNumber, source) {
   const label = "Scene " + sceneNumber;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(label + " compact direction must be a JSON object.");
   }
   if (Number(value.scene_number) !== sceneNumber) {
     throw new Error(label + " returned a mismatched scene_number.");
-  }
-  if (!assetIds.has(value.primary_asset_id) || !assetIds.has(value.secondary_asset_id) ||
-      value.primary_asset_id === value.secondary_asset_id) {
-    throw new Error(label + " must choose two different existing asset IDs.");
-  }
-  const primary = assets.find(asset => asset.id === value.primary_asset_id);
-  if (!primary || primary.kind === "environment") {
-    throw new Error(label + " primary_asset_id must identify a focal non-environment asset.");
   }
   meaningful(value.framing, label + " framing", 16);
   meaningful(value.action, label + " action", 16);
@@ -760,14 +750,56 @@ function validateCompactShot(value, sceneNumber, assetIds, assets, source) {
   }
 }
 
-function expandCompactShot(value, sceneNumber, assets) {
+function selectShotAssets(sceneNumber, sourceScene, assets) {
+  const sceneText = [
+    sourceScene?.visual ?? "",
+    sourceScene?.motion ?? "",
+    sourceScene?.camera ?? "",
+    sourceScene?.lighting ?? "",
+  ].join(" ").toLowerCase();
+  const scoreAsset = asset => {
+    const assetText = [
+      asset.id ?? "",
+      asset.name ?? "",
+      asset.description ?? "",
+      asset.generation_prompt ?? "",
+    ].join(" ").toLowerCase();
+    const weights = [
+      ["violin", 14], ["piano", 14], ["g3", 6], ["string", 5],
+      ["key", 6], ["hammer", 5], ["body", 10], ["bow", 3],
+      ["keyboard", 4], ["bridge", 2], ["harmonic", 3], ["spectrum", 2],
+    ];
+    let score = 0;
+    for (const [term, weight] of weights) {
+      if (new RegExp("\\\\b" + term + "\\\\b", "i").test(sceneText) &&
+          new RegExp("\\\\b" + term + "\\\\b", "i").test(assetText)) {
+        score += weight;
+      }
+    }
+    if (/full(?: wooden)? violin body/.test(sceneText) && /\\bbody\\b/.test(assetText)) score += 20;
+    if (/piano.{0,40}(?:key|hammer|keyboard)/.test(sceneText) &&
+        /\\b(?:key|hammer|keyboard)\\b/.test(assetText)) score += 8;
+    return score;
+  };
+
+  const focalAssets = assets.filter(asset => asset.kind !== "environment");
+  if (focalAssets.length === 0) throw new Error("The animation library has no focal prop or graphic assets.");
+  const primary = focalAssets
+    .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)[0].asset;
+  const secondary = assets
+    .filter(asset => asset.id !== primary.id)
+    .map((asset, index) => ({ asset, index, score: scoreAsset(asset) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)[0]?.asset;
+  if (!secondary) throw new Error("The animation library needs a second distinct layer asset.");
+  return { primary, secondary };
+}
+
+function expandCompactShot(value, sceneNumber, assets, sourceScene) {
   const startFrame = (sceneNumber - 1) * framesPerShot;
   const endFrame = startFrame + framesPerShot;
-  const primary = assets.find(asset => asset.id === value.primary_asset_id);
-  const secondary = assets.find(asset => asset.id === value.secondary_asset_id);
-  const environment = assets.find(asset => asset.kind === "environment");
-  const background = environment && environment.id !== primary.id ? environment : secondary;
-  const supporting = secondary.id !== background.id ? secondary : null;
+  const { primary, secondary } = selectShotAssets(sceneNumber, sourceScene, assets);
+  const background = secondary;
   const clampDepth = number => Math.max(0, Math.min(1000, Number(number) || 0));
 
   const layers = [{
@@ -775,21 +807,12 @@ function expandCompactShot(value, sceneNumber, assets) {
     depth: clampDepth(background.depth_default),
     position: { x: 0.5, y: 0.5 },
     scale: 1,
-  }];
-  if (supporting) {
-    layers.push({
-      asset_id: supporting.id,
-      depth: clampDepth(supporting.depth_default),
-      position: { x: 0.48, y: 0.52 },
-      scale: 0.96,
-    });
-  }
-  layers.push({
+  }, {
     asset_id: primary.id,
     depth: clampDepth(primary.depth_default),
     position: { x: 0.52, y: 0.53 },
     scale: 1.08,
-  });
+  }];
 
   const cameraPresets = {
     push_in:    { from: { x: 0, y: 0, z: 1000, roll_deg: 0 }, to: { x: 0, y: 0, z: 920, roll_deg: 0 } },
@@ -854,10 +877,15 @@ try {
       "scene_" + sceneNumber,
       prompt,
       800,
-      value => validateCompactShot(value, sceneNumber, assetIds, assets, source),
-      sceneNumber % orderedModels.length
+      value => validateCompactShot(value, sceneNumber, source),
+      preferredShotRotation
     );
-    shots.push(validateShot(expandCompactShot(shotResult, sceneNumber, assets), sceneNumber, assetIds, source));
+    shots.push(validateShot(
+      expandCompactShot(shotResult, sceneNumber, assets, source.scenes[sceneNumber - 1]),
+      sceneNumber,
+      assetIds,
+      source
+    ));
   }
 } catch (error) {
   report.error = error.message;
