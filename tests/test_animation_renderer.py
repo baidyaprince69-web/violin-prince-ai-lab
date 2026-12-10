@@ -166,7 +166,7 @@ class AnimationRendererTests(unittest.TestCase):
         early_svg = renderer.frame_svg(document, 251)
         late_svg = renderer.frame_svg(document, 374)
         import re
-        pattern = r'id="vp-bow-lift" transform="translate\\(0 ([0-9.]+)\\)"'
+        pattern = r'id="vp-bow-lift" transform="translate\(0 ([0-9.]+)\)"'
         early = re.search(pattern, early_svg)
         late = re.search(pattern, late_svg)
         self.assertIsNotNone(early)
