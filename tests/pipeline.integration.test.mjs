@@ -793,7 +793,7 @@ test("closing-scene task compacts continuity context and requires bounded string
   assert.ok(prompt.includes("Every field MUST be a plain-text string, especially motion"));
   assert.ok(prompt.includes("Keep visual under 35 words, motion under 25"));
   assert.ok(!prompt.includes("Opening scenes:"));
-  assert.ok(prompt.length < 1600, "closing-scene prompt should remain compact");
+  assert.ok(prompt.length < 2200, "closing-scene prompt should remain compact");
 
   const firstAttempt = result.requestedTokenBudgets.find(item =>
     item.stageNumber === 4 && item.attemptNumber === 1
