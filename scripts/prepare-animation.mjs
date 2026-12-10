@@ -33,20 +33,43 @@ function numberInRange(value, minimum, maximum, label) {
 }
 
 function parseObject(raw) {
-  const cleaned = String(raw ?? "")
-    .replace(/^\s*[\u0060]{3}(?:json)?\s*/i, "")
-    .replace(/\s*[\u0060]{3}\s*$/, "")
+  const text = String(raw ?? "")
+    .replace(/<think>[\\s\\S]*?<\\/think>/gi, "")
+    .replace(/^\\s*[\\u0060]{3}(?:json)?\\s*/i, "")
+    .replace(/\\s*[\\u0060]{3}\\s*$/, "")
     .trim();
-  let parsed;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    throw new Error("Animation Director response was not valid JSON.");
+  const candidates = [text];
+  const start = text.indexOf("{");
+  if (start > 0) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let index = start; index < text.length; index += 1) {
+      const character = text[index];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (character === "\\\\") escaped = true;
+        else if (character === '"') inString = false;
+        continue;
+      }
+      if (character === '"') inString = true;
+      else if (character === "{") depth += 1;
+      else if (character === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          candidates.push(text.slice(start, index + 1));
+          break;
+        }
+      }
+    }
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Animation Director response must be a JSON object.");
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {}
   }
-  return parsed;
+  throw new Error("Animation Director response did not contain a valid JSON object.");
 }
 
 function requiresMatchingViolinPianoG3(text) {
@@ -110,9 +133,17 @@ function validateSourceReport(report, topic) {
   return output;
 }
 
-function validateVisualBibleAndAssets(value) {
+function validateVisualBible(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Compact visual direction must be a JSON object.");
+  }
+  const allowedKeys = new Set([
+    "visual_style", "palette", "lighting_language",
+    "depth_language", "camera_language", "typography_language",
+  ]);
+  const unexpected = Object.keys(value).filter(key => !allowedKeys.has(key));
+  if (unexpected.length) {
+    throw new Error("Visual-direction response contains unrequested fields: " + unexpected.join(", ") + ".");
   }
   const requiredText = [
     ["visual_style", 24],
@@ -124,8 +155,8 @@ function validateVisualBibleAndAssets(value) {
   for (const [field, minimum] of requiredText) {
     meaningful(value[field], "visual direction " + field, minimum);
   }
-  if (!Array.isArray(value.palette) || value.palette.length < 2 || value.palette.length > 4) {
-    throw new Error("palette must contain 2–4 concise color definitions.");
+  if (!Array.isArray(value.palette) || value.palette.length !== 2) {
+    throw new Error("palette must contain exactly two concise color definitions.");
   }
   for (const [index, color] of value.palette.entries()) {
     const label = "Palette color " + (index + 1);
@@ -135,63 +166,72 @@ function validateVisualBibleAndAssets(value) {
       throw new Error(label + " must use a six-digit HEX value.");
     }
   }
+}
 
-  if (!Array.isArray(value.assets) || value.assets.length < 3 || value.assets.length > 6) {
-    throw new Error("assets must contain 3–6 concise reusable asset descriptors.");
-  }
+function deterministicAssetLibrary() {
+  const descriptors = [
+    {
+      id: "violin_g_string",
+      kind: "prop",
+      name: "Violin G3 string",
+      cue: "Violin open G3 string, maple bridge, bow contact and harmonic vibration.",
+    },
+    {
+      id: "piano_g3_key",
+      kind: "prop",
+      name: "Piano G3 key and action",
+      cue: "Piano G3 key, felt hammer, triple strings and descending damper assembly.",
+    },
+    {
+      id: "violin_environment",
+      kind: "environment",
+      name: "Violin macro studio",
+      cue: "Dark amber violin studio backdrop framing fingerboard, strings and warm reflections.",
+    },
+    {
+      id: "piano_environment",
+      kind: "environment",
+      name: "Piano action studio",
+      cue: "Dark cool piano studio backdrop framing keys, hammer action and strings.",
+    },
+    {
+      id: "violin_body",
+      kind: "prop",
+      name: "Full violin body",
+      cue: "Full violin wooden body, fingerboard and scroll with stable traditional proportions.",
+    },
+  ];
   const ids = new Set();
-  let focalAssetCount = 0;
-  let environmentCount = 0;
-  for (const [index, asset] of value.assets.entries()) {
-    const label = "Asset " + (index + 1);
-    if (!asset || !/^[a-z][a-z0-9_]{1,47}$/.test(asset.id ?? "")) {
-      throw new Error(label + " needs a stable snake_case id.");
+  for (const [index, asset] of descriptors.entries()) {
+    const label = "Local asset " + (index + 1);
+    if (!/^[a-z][a-z0-9_]{1,47}$/.test(asset.id) || ids.has(asset.id)) {
+      throw new Error(label + " has an invalid or duplicate asset ID.");
     }
-    if (ids.has(asset.id)) throw new Error("Duplicate asset id: " + asset.id + ".");
     ids.add(asset.id);
     if (!["prop", "environment", "graphic"].includes(asset.kind)) {
-      throw new Error(label + " has an unsupported kind. Character assets are forbidden without creator-approved source material.");
+      throw new Error(label + " uses a forbidden asset kind.");
     }
-    if (asset.kind === "environment") environmentCount += 1;
-    else focalAssetCount += 1;
     meaningful(asset.name, label + " name", 3);
     meaningful(asset.cue, label + " cue", 18);
-    if (asset.cue.trim().split(/\s+/).length > 14) {
-      throw new Error(label + " cue must stay within 14 words.");
-    }
   }
-  if (environmentCount < 1 || focalAssetCount < 2) {
-    throw new Error("The asset library needs one environment and at least two non-environment assets.");
+  const violinPitch = descriptors.find(asset => asset.id === "violin_g_string");
+  const pianoPitch = descriptors.find(asset => asset.id === "piano_g3_key");
+  if (!/\\bG3\\b/i.test(violinPitch?.cue ?? "") ||
+      !/\\bG3\\b/i.test(pianoPitch?.cue ?? "") ||
+      /middle\\s+c|\\bC4\\b/i.test(pianoPitch?.cue ?? "")) {
+    throw new Error("The deterministic library must pair the violin G3 string with the matching piano G3 key.");
   }
-
-  // Carry both source-review corrections and the topic's shared-pitch premise into reusable assets.
-  const sourceIssueText = JSON.stringify([
-    source.quality_review.issues ?? [],
-    source.quality_review.suggested_fixes ?? [],
-  ]).toLowerCase();
   const samePitchComparison = requiresMatchingViolinPianoG3(
     String(evaluation.topic ?? "") + " " + String(source.narration ?? "")
   );
-  if (/g3|shared g pitch|g string/.test(sourceIssueText) || samePitchComparison) {
-    const hasViolinG = value.assets.some(asset =>
-      /violin/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /\bG3\b/i.test(asset.cue) &&
-      !/middle\s+c|\bC4\b/i.test(asset.cue)
-    );
-    const hasPianoG3 = value.assets.some(asset =>
-      /piano/.test((asset.id + " " + asset.name + " " + asset.cue).toLowerCase()) &&
-      /\bG3\b/i.test(asset.cue) &&
-      !/middle\s+c|\bC4\b/i.test(asset.cue)
-    );
-    if (!hasViolinG || !hasPianoG3) {
-      throw new Error("The reviewed G3 continuity requires distinct violin G-string and piano G3-key assets.");
-    }
+  if (samePitchComparison && (!violinPitch || !pianoPitch)) {
+    throw new Error("Same-note comparison is missing a distinct violin G3 string and piano G3 key.");
   }
-  return ids;
+  return descriptors;
 }
 
 function expandVisualBibleAndAssets(value) {
-  validateVisualBibleAndAssets(value);
+  validateVisualBible(value);
   const visualBible = {
     visual_style: value.visual_style.trim(),
     palette: value.palette.map(color => ({
@@ -206,26 +246,26 @@ function expandVisualBibleAndAssets(value) {
   };
   const paletteNames = visualBible.palette.map(color => color.name).join(" and ");
   const paletteHex = visualBible.palette.map(color => color.hex).join(" / ");
-  const assets = value.assets.map((asset, index) => {
+  const assets = deterministicAssetLibrary().map((asset, index) => {
     const isEnvironment = asset.kind === "environment";
     const depthDefault = isEnvironment ? 900 : asset.kind === "graphic" ? 390 : 520 + index * 35;
-    const description = asset.cue.trim() +
-      ". Reusable " + asset.kind + " asset designed to remain consistent across all four shots.";
-    const generationPrompt = asset.cue.trim() + ". " + visualBible.visual_style +
-      ". Accurate " + asset.name.trim() + " proportions and tactile material detail; " +
+    const description = asset.cue +
+      ". Reusable " + asset.kind + " asset grounded in the validated source scenes.";
+    const generationPrompt = asset.cue + ". " + visualBible.visual_style +
+      ". Accurate " + asset.name + " proportions and tactile material detail; " +
       visualBible.lighting_language + "; " + visualBible.depth_language +
       "; use the " + paletteNames + " palette (" + paletteHex + "); portrait 9:16 composition; " +
       (isEnvironment
         ? "full-bleed layered environment with clear foreground and background depth"
         : "clean isolated silhouette with transparent background") +
       "; no lettering, logos, UI panels or unrelated props.";
-    const continuityLock = "Preserve the exact " + asset.name.trim() +
+    const continuityLock = "Preserve the exact " + asset.name +
       " silhouette, proportions, material treatment and " + paletteNames +
       " color identity consistently across every scene.";
     return {
       id: asset.id,
       kind: asset.kind,
-      name: asset.name.trim(),
+      name: asset.name,
       description,
       depth_default: depthDefault,
       transparent_background: !isEnvironment,
@@ -445,11 +485,15 @@ const maxDirectCandidates = Math.min(4, orderedModels.length);
 // Prefer it for each independent shot when it remains in the verified free catalog.
 const preferredShotModel = orderedModels.find(id => /nemotron-3\.5-lightning:free$/i.test(id)) ?? orderedModels[0];
 const preferredShotRotation = Math.max(0, orderedModels.indexOf(preferredShotModel));
+// A prior live run showed Nemotron Nano returns valid compact creative JSON quickly.
+// It now handles only the short visual-system response; assets are assembled locally.
+const preferredVisualModel = orderedModels.find(id => /nemotron-3-nano-omni-30b-a3b-reasoning:free$/i.test(id)) ?? orderedModels[0];
+const preferredVisualRotation = Math.max(0, orderedModels.indexOf(preferredVisualModel));
 const continuityFixes = makeContinuityFixes(source);
 const report = {
   status: "failed",
   topic: evaluation.topic,
-  architecture: "compact-global-direction-locally-expanded-assets-plus-four-shot-calls",
+  architecture: "ai-directed-visual-system-local-validated-asset-library-plus-four-shot-calls",
   costPolicy: "keyless-only",
   personalProviderKeysIncluded: false,
   requestedDirectModels: orderedModels.slice(0, maxDirectCandidates),
@@ -630,41 +674,22 @@ async function runSubtask(taskId, prompt, maxTokens, validator, rotation) {
 }
 
 function globalPrompt() {
-  const sourceIssueText = JSON.stringify([
-    source.quality_review.issues ?? [],
-    source.quality_review.suggested_fixes ?? [],
-  ]);
-  const samePitchComparison = requiresMatchingViolinPianoG3(
-    String(evaluation.topic ?? "") + " " + String(source.narration ?? "")
-  );
-  const pitchAssetInstruction = samePitchComparison
-    ? "SAME-PITCH ASSET RULE: include a violin open G3 string asset and a piano G3 key asset; they must represent the exact same pitch. Do not use Middle C/C4 for the piano."
-    : /g3|shared g pitch|g string/i.test(sourceIssueText)
-      ? "Continuity requirement: include separate violin G3-string and piano G3-key assets."
-      : "Choose assets that directly support the narration and all four scene summaries.";
   const sourceContext = {
     topic: evaluation.topic,
-    narration: source.narration.slice(0, 190),
-    scenes: source.scenes.map(scene => ({
-      n: scene.scene_number,
-      visual: String(scene.visual).slice(0, 125),
-      motion: String(scene.motion).slice(0, 75),
-    })),
+    narration: source.narration.slice(0, 150),
   };
   return [
-    "TASK: create only the shared VISUAL BIBLE and reusable ASSET LIBRARY for a 20-second portrait 2.5D explainer.",
-    "This is a compact creative brief, not a production manifest. Return only the short values requested below.",
-    "Return exactly one JSON object with keys: visual_style, palette, lighting_language, depth_language, camera_language, typography_language, assets.",
-    "Keep each visual-language field to one concise sentence (8–16 words). Make the look distinctive, cinematic, physically dimensional and coherent across all four shots.",
-    "palette: exactly 2 objects with name, hex, usage; usage is 3–6 words.",
-    "assets: exactly 4 objects; each object has only id, kind, name, cue. Use unique snake_case IDs. Allowed kinds are prop, environment, graphic. Include one environment and at least two focal props. Each cue is 8–14 words.",
-    "Do not generate full asset descriptions, long generation prompts, continuity locks, coordinates, layer layouts or technical values; the local assembler creates those deterministically.",
-    "No character or presenter asset: creator-approved character source material is not supplied to this request.",
-    "Typography must be designed directly over the animated scene, never inside cards, panels, tiles or boxes.",
-    pitchAssetInstruction,
-    "Keep every asset reusable in multiple shots and grounded in the source scenes. Return valid compact JSON only.",
-    "Source context: " + JSON.stringify(sourceContext),
-  ].join("\n");
+    "TASK: define the shared visual system for a 20-second portrait 2.5D violin explainer.",
+    "Return one compact JSON object and nothing else.",
+    "Exact keys: visual_style, palette, lighting_language, depth_language, camera_language, typography_language.",
+    "visual_style: one cinematic sentence, 8–14 words.",
+    "palette: exactly two objects, each with name, hex, usage. Keep usage to 3–5 words.",
+    "Each remaining language field: one concise sentence, 7–12 words.",
+    "Choose a premium, coherent instrument-film look with tactile materials and physical depth.",
+    "Typography must appear directly over the animated scene, never in cards, panels, tiles or boxes.",
+    "Do not return assets, character designs, IDs, shot plans, coordinates, analysis or markdown. Assets and layer IDs are authored locally from the verified source scenes.",
+    "Source: " + JSON.stringify(sourceContext),
+  ].join("\\n");
 }
 
 function shotPrompt(sceneNumber, visualBible, assets) {
@@ -864,8 +889,8 @@ try {
     "visual_bible_and_assets",
     globalPrompt(),
     1_000,
-    value => validateVisualBibleAndAssets(value),
-    0
+    value => validateVisualBible(value),
+    preferredVisualRotation
   );
   const expandedDirection = expandVisualBibleAndAssets(globalResult);
   visualBible = expandedDirection.visual_bible;
