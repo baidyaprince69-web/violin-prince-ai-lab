@@ -32,9 +32,10 @@ A manually triggered GitHub Actions workflow:
 4. Runs five specialist tasks (topic research, scriptwriting, opening scenes, closing scenes, and quality review). Each role rotates through the full set of live, verified zero-priced Kilo text models. A 404, malformed response, or other non-rate-limit failure moves to the next model. A 429 gets one bounded retry on the same model using `Retry-After` (capped at five seconds), then advances if still limited. A truncated response gets one retry on that same model with a larger token budget before the pipeline advances. FreeLLMAPI's virtual `model=auto` route is used only after all directly verified models fail; every successful response must still report an approved keyless upstream route.
 5. Rejects results whose reported route is not one of the approved keyless providers.
 6. Scores returned JSON for basic structure, narration length, scene count, and timing.
-7. Uploads a Markdown and JSON comparison report as a workflow artifact.
-8. Stops and removes the temporary gateway container.
-9. Runs a separate Animation Director against the completed five-stage plan. It makes five bounded requests: one compact visual-direction call (short visual bible plus four reusable asset descriptors), followed by one request per five-second shot. The model chooses the creative look, palette, lighting, camera language and focal objects; local code expands the short descriptors into asset-generation prompts, continuity locks, depth defaults, frame timing and parallax layout. The Director applies reasoning-disabled or low-effort settings only when the live Kilo catalog explicitly declares support, and records finish reason, usage and reasoning-token metadata when a response truncates. It uploads a renderer-neutral 2.5D package; no images, audio or video are generated at this stage.
+7. Runs the Animation Director after the five-stage plan passes. It makes five bounded calls: one compact visual-system request plus one separately validated direction call for each five-second shot. The model directs the creative look, palette, shot framing, action, camera move and lighting; local code builds the validated violin G3, piano G3, violin/piano environment and violin-body assets and binds each scene to the matching instrument environment.
+8. The isolated procedural renderer converts the supported G3 instrument shots into a silent H.264 preview (720×1280, 25 fps, 500 frames, 20 seconds), plus SVG/PNG geometry exports, scene keyframes and a render receipt. Both current environment IDs map to one shared dark studio background in this renderer; the unused violin-body asset is not exported. Unsupported referenced assets fail closed.
+9. Uploads the evaluation report and renderer outputs as workflow artifacts.
+10. Stops and removes the temporary gateway container and its temporary credentials.
 
 Your personal computer does not need to be on. The gateway exists only during the workflow run; it is not a permanent cloud service.
 
@@ -47,7 +48,7 @@ Before contacting any provider, the workflow runs local tests. These tests make 
 - partial stage outputs remain in the report when a later stage fails; an invalid or unavailable quality review also forces a non-zero workflow result and withholds the assembled plan;
 - a valid response attributed to an unapproved provider route is rejected by the keyless-only guard.
 
-Pull requests are validated by a local-only job in the existing `Manual FreeLLMAPI model evaluation` workflow; the live gateway job is explicitly skipped for pull-request events. The standalone `Validate AI Lab changes` workflow will run the same syntax checks and mock-provider regression suite on relevant pushes and future pull requests after it is added to the default branch. Neither validation path starts FreeLLMAPI or contacts Kilo/OVH/AI Horde.
+Pull requests are validated by local-only Node.js and renderer tests. Both validation workflows skip provider-backed live evaluation for pull-request events. The standalone `Validate AI Lab changes` workflow runs the Node.js regression suites, Python renderer contract tests, and a provider-free fixture render. Neither validation path starts FreeLLMAPI or contacts Kilo/OVH/AI Horde.
 
 
 ## Run the experiment
@@ -58,7 +59,9 @@ Pull requests are validated by a local-only job in the existing `Manual FreeLLMA
 4. Enter a violin topic, or keep the default.
 5. Start the run.
 
-The live workflow can be started in either of two ways: use **Actions → Manual FreeLLMAPI model evaluation → Run workflow**, or update the dedicated `.github/triggers/live-evaluation.txt` marker on the `feat/2p5d-animation-package` branch. Only that marker path triggers a live run on push; ordinary code commits do not spend provider quota. The workflow never publishes anything.
+Start the live model evaluation with **Actions → Manual FreeLLMAPI model evaluation → Run workflow**, or update `.github/triggers/live-evaluation.txt` on `feat/2p5d-animation-package` or `feat/2p5d-renderer-proof`. Only that marker path starts provider-backed evaluation on push; ordinary code commits do not spend provider quota. The workflow never publishes anything.
+
+The provider-free renderer proof can be triggered by updating `.github/triggers/renderer-proof.txt` on `feat/2p5d-renderer-proof`. It renders the saved G3 fixture without calling a model provider.
 
 ## Read the report
 
@@ -66,6 +69,8 @@ When the workflow finishes, download the **violin-prince-ai-evaluation** artifac
 
 - `evaluation.md` — readable model comparison.
 - `evaluation.json` — machine-readable results, including the active cost policy and route checks.
+- `animation-package.md/json` — the locally assembled five-asset/four-shot direction package.
+- `animation-render/` — the silent preview MP4, SVG/PNG geometry exports, four scene keyframes, and render receipt.
 
 The score is a structural heuristic, not proof that musical/scientific claims are correct or that output is production-approved. Verify factual claims separately.
 
@@ -87,16 +92,18 @@ Each task starts with a bounded output-token budget (900, 850, 1,300, 1,300, and
 
 The quality reviewer does not browse the web or independently verify facts. All factual claims listed in the report still require external checking. Its successful completion means only that the internal review produced the required structured notes; it does not mean that the plan is production-approved. If the reviewer fails, the workflow still uploads the partial report but exits unsuccessfully and does not assemble a completed plan.
 
-After a successful review, the Animation Director uses a compact global output contract and four independently validated shot calls. It follows the live bootstrap catalog's order, preferring models with an explicitly declared reasoning-disabled mode, then models with declared low reasoning effort; it sends those controls only to models that advertise support. The global model response contains only short visual-language fields, palette entries and four concise asset descriptors. Local code deterministically expands these into richer image-generation prompts, continuity locks, depth defaults and the required 2.5D manifest structure, avoiding repeated verbose JSON from free models. A truncated global response is retried once with a small increase (1,000 to 1,400 tokens), then the next verified free model is tried; partial output and token metadata are recorded. The workflow also retries temporary FreeLLMAPI GHCR image-pull failures up to four times with bounded delays. For a violin-versus-piano same-note comparison, the narration, source scenes and asset cues must identify the same explicit G3 pitch (violin open G3 string and piano G3 key); omission of G3 or a G3-versus-Middle-C/C4 mismatch is rejected before the package is accepted. See [docs/animation-package-v1.md](docs/animation-package-v1.md) for the handoff contract. This is still a production package only: it does not generate assets, run a character rig, render video, synthesize voice, or publish. The package always sets `production_approval=false` and `publishing_authorized=false`.
+After a successful review, the Animation Director asks for a compact six-field visual system and four separate shot directions. Local code—not the model—constructs the five reusable assets, verifies that the violin string and piano key are both G3, and binds each shot to the matching instrument environment. Model calls are routed only through live verified zero-priced Kilo models and keyless approved upstreams; the short global response is retried once if truncated. The package keeps creator voice/music/presenter constraints and sets `production_approval=false` and `publishing_authorized=false`.
 
-It does **not yet** generate images, animate a character, render a video, approve production assets, or publish to YouTube. The new animation package is the structured handoff for that future production stage.
+The renderer is a bounded procedural vector 2.5D proof, not a photoreal or general-purpose image/video generator. It maps `violin_g_string` and `piano_g3_key` to the two authored instrument geometries and maps both current environment IDs to one shared studio background. The unused `violin_body` descriptor is omitted from this limited render. Unknown referenced assets are rejected. The output is silent: no voice, music, or creator-recorded violin audio is included. It does not rig or animate the Violin Prince presenter and is not a final creator-approved video.
+
+The renderer can produce a bounded silent vector preview, but it does **not** generate photoreal assets, true 3D scenes, the creator-approved Violin Prince character rig, recorded voice, music, or violin audio. It is not production-approved and does not publish to YouTube.
 
 ## Important limitations
 
 - Anonymous provider availability, queues, model rosters, supported reasoning modes, and rate limits are controlled by the upstream providers and may change.
 - FreeLLMAPI's free install uses a monthly catalog snapshot. The lab now imports the current Kilo free-model IDs from Kilo's public live catalogue at each run, and refuses to add entries unless the catalogue marks them free and both token prices are zero.
 - The temporary router database and its usage history disappear when the workflow ends.
-- GitHub-hosted runners are independent of your PC. Rendering full cinematic videos is deliberately outside this lab.
+- GitHub-hosted runners are independent of your PC. The renderer proof is limited to a 20-second, 500-frame instrument preview and does not provide general-purpose cinematic or character rendering.
 - The keyless-only safeguard is designed to prevent this workflow from using your personal API credentials; it does not guarantee that third-party free services will always be available.
 
 ## Repository boundaries
