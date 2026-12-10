@@ -34,6 +34,7 @@ A manually triggered GitHub Actions workflow:
 6. Scores returned JSON for basic structure, narration length, scene count, and timing.
 7. Uploads a Markdown and JSON comparison report as a workflow artifact.
 8. Stops and removes the temporary gateway container.
+9. Runs a separate Animation Director against the completed five-stage plan. It makes five bounded requests: one compact visual-direction call (short visual bible plus four reusable asset descriptors), followed by one request per five-second shot. The model chooses the creative look, palette, lighting, camera language and focal objects; local code expands the short descriptors into asset-generation prompts, continuity locks, depth defaults, frame timing and parallax layout. The Director applies reasoning-disabled or low-effort settings only when the live Kilo catalog explicitly declares support, and records finish reason, usage and reasoning-token metadata when a response truncates. It uploads a renderer-neutral 2.5D package; no images, audio or video are generated at this stage.
 
 Your personal computer does not need to be on. The gateway exists only during the workflow run; it is not a permanent cloud service.
 
@@ -57,7 +58,7 @@ Pull requests are validated by a local-only job in the existing `Manual FreeLLMA
 4. Enter a violin topic, or keep the default.
 5. Start the run.
 
-The workflow is manual only. It does not run on every push and does not publish anything.
+The live workflow can be started in either of two ways: use **Actions → Manual FreeLLMAPI model evaluation → Run workflow**, or update the dedicated `.github/triggers/live-evaluation.txt` marker on the `feat/2p5d-animation-package` branch. Only that marker path triggers a live run on push; ordinary code commits do not spend provider quota. The workflow never publishes anything.
 
 ## Read the report
 
@@ -86,7 +87,9 @@ Each task starts with a bounded output-token budget (900, 850, 1,300, 1,300, and
 
 The quality reviewer does not browse the web or independently verify facts. All factual claims listed in the report still require external checking. Its successful completion means only that the internal review produced the required structured notes; it does not mean that the plan is production-approved. If the reviewer fails, the workflow still uploads the partial report but exits unsuccessfully and does not assemble a completed plan.
 
-It does **not** generate images, animate a character, render a video, approve production assets, or publish to YouTube.
+After a successful review, the Animation Director uses a compact global output contract and four independently validated shot calls. It follows the live bootstrap catalog's order, preferring models with an explicitly declared reasoning-disabled mode, then models with declared low reasoning effort; it sends those controls only to models that advertise support. The global model response contains only short visual-language fields, palette entries and four concise asset descriptors. Local code deterministically expands these into richer image-generation prompts, continuity locks, depth defaults and the required 2.5D manifest structure, avoiding repeated verbose JSON from free models. A truncated global response is retried once with a small increase (1,000 to 1,400 tokens), then the next verified free model is tried; partial output and token metadata are recorded. The workflow also retries temporary FreeLLMAPI GHCR image-pull failures up to four times with bounded delays. For a violin-versus-piano same-note comparison, the narration, source scenes and asset cues must identify the same explicit G3 pitch (violin open G3 string and piano G3 key); omission of G3 or a G3-versus-Middle-C/C4 mismatch is rejected before the package is accepted. See [docs/animation-package-v1.md](docs/animation-package-v1.md) for the handoff contract. This is still a production package only: it does not generate assets, run a character rig, render video, synthesize voice, or publish. The package always sets `production_approval=false` and `publishing_authorized=false`.
+
+It does **not yet** generate images, animate a character, render a video, approve production assets, or publish to YouTube. The new animation package is the structured handoff for that future production stage.
 
 ## Important limitations
 

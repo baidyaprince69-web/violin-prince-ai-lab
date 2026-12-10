@@ -7,6 +7,13 @@ on:
       - "tests/**"
       - ".github/workflows/manual-ai-evaluation.yml"
       - ".github/workflows/validate-lab.yml"
+  # Live provider tests can be dispatched by updating one dedicated marker file.
+  # Ordinary code pushes never spend provider quota.
+  push:
+    branches:
+      - "feat/2p5d-animation-package"
+    paths:
+      - ".github/triggers/live-evaluation.txt"
   workflow_dispatch:
     inputs:
       topic:
@@ -43,8 +50,10 @@ jobs:
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
           node --check scripts/evaluate-anthropic.mjs
+          node --check scripts/prepare-animation.mjs
           node --check tests/pipeline.integration.test.mjs
           node --check tests/anthropic-smoke.integration.test.mjs
+          node --check tests/animation-package.integration.test.mjs
 
       - name: Run existing pipeline regression tests
         run: node --test tests/pipeline.integration.test.mjs
@@ -52,13 +61,16 @@ jobs:
       - name: Run Anthropic Messages API mock regression tests
         run: node --test tests/anthropic-smoke.integration.test.mjs
 
+      - name: Run 2.5D animation-package regression tests
+        run: node --test tests/animation-package.integration.test.mjs
+
   evaluate:
     name: Start temporary gateway and compare models
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
-      EVALUATION_TOPIC: ${{ inputs.topic }}
+      EVALUATION_TOPIC: ${{ inputs.topic || 'Why does a violin and piano sound different when playing the same note?' }}
       FREELLMAPI_BASE_URL: http://127.0.0.1:3001
 
     steps:
@@ -75,10 +87,15 @@ jobs:
           node --check scripts/bootstrap.mjs
           node --check scripts/get-gateway-key.mjs
           node --check scripts/evaluate.mjs
+          node --check scripts/prepare-animation.mjs
           node --check tests/pipeline.integration.test.mjs
+          node --check tests/animation-package.integration.test.mjs
 
       - name: Test pipeline with local mock providers
         run: node --test tests/pipeline.integration.test.mjs
+
+      - name: Test 2.5D animation package with local mocks
+        run: node --test tests/animation-package.integration.test.mjs
 
       - name: Create ephemeral gateway configuration
         run: node scripts/bootstrap.mjs
@@ -87,7 +104,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          IMAGE="ghcr.io/tashfeenahmed/freellmapi:latest"
+          pulled=false
+          for attempt in 1 2 3 4; do
+            echo "Pulling FreeLLMAPI image (attempt ${attempt}/4)..."
+            if docker pull "$IMAGE"; then
+              pulled=true
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 5))
+              echo "Registry transfer failed; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+          if [ "$pulled" != true ]; then
+            echo "::error::FreeLLMAPI image pull failed after four attempts."
+            exit 1
+          fi
           ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
           docker run -d \
             --name freellmapi-ai-lab \
@@ -104,6 +138,9 @@ jobs:
       - name: Run five-stage pipeline across verified free models
         run: node scripts/evaluate.mjs
 
+      - name: Create AI-directed 2.5D animation production package
+        run: node scripts/prepare-animation.mjs
+
       - name: Upload evaluation report
         if: always()
         uses: actions/upload-artifact@v4
@@ -112,6 +149,8 @@ jobs:
           path: |
             ${{ runner.temp }}/evaluation.md
             ${{ runner.temp }}/evaluation.json
+            ${{ runner.temp }}/animation-package.md
+            ${{ runner.temp }}/animation-package.json
           if-no-files-found: warn
           retention-days: 14
 
@@ -127,7 +166,7 @@ jobs:
   anthropic-smoke:
     name: Test Claude-style alias through FreeLLMAPI
     needs: evaluate
-    if: always() && github.event_name == 'workflow_dispatch'
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -157,7 +196,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull ghcr.io/tashfeenahmed/freellmapi:latest
+          IMAGE="ghcr.io/tashfeenahmed/freellmapi:latest"
+          pulled=false
+          for attempt in 1 2 3 4; do
+            echo "Pulling FreeLLMAPI image (attempt ${attempt}/4)..."
+            if docker pull "$IMAGE"; then
+              pulled=true
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 5))
+              echo "Registry transfer failed; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+          if [ "$pulled" != true ]; then
+            echo "::error::FreeLLMAPI image pull failed after four attempts."
+            exit 1
+          fi
           ENCRYPTION_KEY="$(node -e 'const fs=require("node:fs"); const p=process.env.RUNNER_TEMP + "/freellmapi-runtime.json"; process.stdout.write(JSON.parse(fs.readFileSync(p, "utf8")).encryptionKey);')"
           docker run -d \
             --name freellmapi-anthropic-smoke \
