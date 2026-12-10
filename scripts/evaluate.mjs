@@ -293,10 +293,10 @@ const stages = [
         motion: String(scene.motion ?? "").slice(0, 90),
         lighting: String(scene.lighting ?? "").slice(0, 60),
       }));
-      return "TASK 4 OF 5 — DIRECT ONLY SCENES 3 AND 4\\n" +
-        "Topic: " + topic + "\\n" +
-        "Narration: " + context.narration.narration + "\\n" +
-        "Opening-scene continuity cues: " + JSON.stringify(openingScenes) + "\\n\\n" +
+      return "TASK 4 OF 5 — DIRECT ONLY SCENES 3 AND 4\n" +
+        "Topic: " + topic + "\n" +
+        "Narration: " + context.narration.narration + "\n" +
+        "Opening-scene continuity cues: " + JSON.stringify(openingScenes) + "\n\n" +
         "Continue from scene 2; do not repeat the opening. Create exactly two connected 5-second closing scenes. Preserve the subject, palette and motion direction. " +
         "Return only JSON: {scenes:[{scene_number:3,duration_seconds:5,visual:string,motion:string,camera:string,lighting:string,transition:string},{scene_number:4,duration_seconds:5,visual:string,motion:string,camera:string,lighting:string,transition:string}]}. " +
         "Every field MUST be a plain-text string, especially motion; never use objects or arrays for a scene field. " +
