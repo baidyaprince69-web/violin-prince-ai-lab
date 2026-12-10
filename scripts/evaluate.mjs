@@ -289,7 +289,7 @@ const stages = [
   {
     id: "quality_review",
     label: "Continuity and fact review",
-    maxTokens: 400,
+    maxTokens: 700,
     prompt: context => {
       const allScenes = context.scenes_1_2.scenes.concat(context.scenes_3_4.scenes);
       const compactScenes = allScenes.map(scene => ({
@@ -314,8 +314,10 @@ const stages = [
           scenes: compactScenes,
         }) + "\n\n" +
         "Check alignment, continuity, total timing, and claims still needing external verification. You have NOT browsed or fact-checked externally. " +
-        "Return exactly one JSON object with these seven keys: narration_visual_alignment, continuity_summary, timing_summary (each one sentence, maximum 16 words); issues (0–2 short items); continuity_notes (exactly one concrete item); facts_to_verify (1–2 unresolved claims); suggested_fixes (0–2 short items, required when issues are present). " +
-        "Keep the complete response below 90 words. Use only supplied details. Return only these seven keys; no approval or verification metadata. No production approval.";
+        "Return exactly one JSON object matching this shape: " +
+        '{"narration_visual_alignment":"string","continuity_summary":"string","timing_summary":"string","issues":[],"continuity_notes":["one concrete note"],"facts_to_verify":["one unresolved factual claim"],"suggested_fixes":[]}' + ". " +
+        "Replace every example value with concise, topic-specific content. Preserve all four array fields as JSON arrays, even when an array contains exactly one item. The three summary fields must each be one sentence of at most 16 words. Use 0–2 issues, exactly one continuity note, 1–2 unresolved facts, and 0–2 suggested fixes (at least one fix if issues are present). " +
+        "Keep the complete response below 110 words. Use only supplied details. Return only these seven keys; no approval or verification metadata. No production approval.";
     },
     validate: value => {
       if (!value || typeof value !== "object" || Array.isArray(value)) {

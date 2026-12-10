@@ -511,6 +511,11 @@ test("pipeline uses declared IDs when unified listing exposes canonical IDs, and
   const payloadEnd = reviewPrompt.indexOf("\n\n", payloadStart);
   assert.ok(payloadStart >= 0 && payloadEnd > payloadStart, "review prompt should contain a compact JSON payload");
   const reviewPayload = JSON.parse(reviewPrompt.slice(payloadStart, payloadEnd));
+  assert.ok(
+    reviewPrompt.includes('{"narration_visual_alignment":"string","continuity_summary":"string","timing_summary":"string","issues":[],"continuity_notes":["one concrete note"],"facts_to_verify":["one unresolved factual claim"],"suggested_fixes":[]}'),
+    "review prompt must show the reviewer that all four list fields are JSON arrays"
+  );
+  assert.match(reviewPrompt, /Preserve all four array fields as JSON arrays/);
   assert.equal(reviewPayload.scenes.length, 4);
   assert.ok(reviewPayload.scenes.every(scene =>
     scene.visual.length <= 220 &&
@@ -682,7 +687,7 @@ test("quality review retries one HTTP 429 on the same model using the bounded Re
   assert.match(review.attempts[0].error, /HTTP 429/);
   assert.equal(review.attempts[1].status, "success");
   assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
-  assert.deepEqual(review.attempts.map(attempt => attempt.maxTokens), [400, 400]);
+  assert.deepEqual(review.attempts.map(attempt => attempt.maxTokens), [700, 700]);
   assert.equal(result.report.assembledOutput.quality_review.continuity_notes.length, 1);
 });
 
@@ -694,8 +699,8 @@ test("quality review retries a truncated compact response once with a smaller ex
   assert.equal(review.status, "success");
   assert.equal(review.attempts.length, 2);
   assert.equal(review.attempts[0].finishReason, "length");
-  assert.equal(review.attempts[0].maxTokens, 400);
-  assert.equal(review.attempts[1].maxTokens, 800);
+  assert.equal(review.attempts[0].maxTokens, 700);
+  assert.equal(review.attempts[1].maxTokens, 1400);
   assert.equal(review.attempts[1].modelId, review.attempts[0].modelId);
   assert.equal(review.attempts[1].status, "success");
 });
